@@ -26,34 +26,42 @@ def execute(operation, target, seconds=None, password=False, root=None):
         session = Session(target, root)
         if operation == 'on':
             return session.on(password, seconds)
+        if operation in ('extend', 'reset'):
+            return session.renew(operation, seconds)
         return getattr(session, operation)()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='luffy fullpower',
-        usage='%(prog)s on [TARGET] [DURATION] [--password] | off/status [TARGET | --all]',
-        description='DURATION: positive seconds or units such as 2h. Repeated ON never renews expiry.')
-    parser.add_argument('operation', choices=['on', 'off', 'status'], nargs='?', default='status')
+        usage='%(prog)s on [TARGET] [DURATION] [--password] | extend [TARGET] DURATION | '
+              'reset [TARGET] [DURATION] | off/status [TARGET | --all]',
+        description='DURATION: positive seconds or units such as 2h. Repeated ON never renews expiry; '
+                    'extend adds to the time left, reset restarts the countdown from now.')
+    parser.add_argument('operation', choices=['on', 'extend', 'reset', 'off', 'status'], nargs='?', default='status')
     parser.add_argument('items', nargs='*', metavar='TARGET/DURATION')
     parser.add_argument('--password', action='store_true')
     parser.add_argument('--all', action='store_true')
     args = parser.parse_intermixed_args(argv)
     try:
         if args.all:
-            if args.operation == 'on' or args.items or args.password:
+            if args.operation not in ('off', 'status') or args.items or args.password:
                 raise SessionError('--all supports only off/status, without target or duration')
             return all_targets(args.operation, state_root())
-        if args.operation != 'on' and (args.password or len(args.items) > 1):
+        if args.operation in ('off', 'status') and (args.password or len(args.items) > 1):
             raise SessionError('Duration and --password apply only to ON')
+        if args.operation in ('extend', 'reset') and args.password:
+            raise SessionError(f'{args.operation} reuses the live connection. Omit --password.')
         items = list(args.items)
         target = None
         seconds = None
         if items and not targets.DURATION.fullmatch(items[0]):
             target = targets.target_id(items.pop(0))
         if items:
-            if args.operation != 'on' or len(items) != 1:
+            if args.operation in ('off', 'status') or len(items) != 1:
                 raise SessionError('Use: luffy fullpower on TARGET [DURATION] [--password]')
             seconds = targets.duration(items[0])
+        if args.operation == 'extend' and seconds is None:
+            raise SessionError('Use: luffy fullpower extend [TARGET] DURATION')
         if target is None:
             try:
                 target = targets.default_target()

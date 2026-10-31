@@ -63,12 +63,29 @@ ID. Expired password sessions reject new agent commands even if cleanup is delay
 A paused/asleep computer cannot clean up until it resumes; failed closure remains visible.
 
 Repeated ON neither duplicates a connection nor extends its expiry, even if a new
-duration is supplied. To change duration, explicitly OFF then ON. Closure may
+duration is supplied. Change a running lifetime explicitly instead:
+
+```bash
+luffy fullpower extend [TARGET] DURATION   # add DURATION to the time left
+luffy fullpower reset [TARGET] [DURATION]  # restart the countdown from now
+```
+
+Bare `reset` reuses the last duration given to ON or `reset`. Both refuse an expired
+or absent session. Password targets need no new password, because the verified
+connection is kept and only its local timer changes. An untimed session cannot be
+extended, but `reset TARGET DURATION` gives it a timer. Sessions attached from
+elsewhere are refused. These commands require an interactive terminal, the same
+convention as ON; this stops an agent's non-interactive shell by accident, but it is
+not a security boundary against other processes of the same local user. Key targets
+re-add the key with the new lifetime, so the human types the passphrase again; a
+failed attempt leaves the current expiry unchanged. Status shows the recorded time
+left, because ssh-agent cannot report it. `extend` refuses a key turned on before
+this feature (time left unknown); use `reset DURATION`. Closure may
 interrupt foreground commands/transfers using the connection; no cancellation
 command is sent to independent background or scheduler jobs. Key expiry removes
 that credential, not jobs or other credentials.
 
 Agents use absolute paths: `python3 scripts/power.py status TARGET` / `off TARGET`.
-Only the human runs ON interactively. Password command execution uses `session.py run`
+Only the human runs ON, extend and reset interactively. Password command execution uses `session.py run`
 as described in [user-sessions.md](user-sessions.md). Opening a connection does not
 extend task authorization.

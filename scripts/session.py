@@ -77,11 +77,13 @@ class Session:
             raise SessionError('Session target/profile changed; refusing to reuse it')
         return data
 
-    def save(self, socket, owned, background=False, seconds=None):
+    def save(self, socket, owned, background=False, seconds=None, duration=None):
         data = {'target': self.target, 'profile': self.profile,
                 'socket': str(socket), 'owned': owned,
                 'launcher_pid': os.getpid() if owned and not background else None,
                 'background': background, 'generation': uuid.uuid4().hex,
+                # duration is the lifetime a bare `reset` restores; extend does not change it.
+                'duration': seconds if duration is None else duration,
                 'expires_at': None if seconds is None else time.time() + seconds,
                 'expires_monotonic': None if seconds is None else time.monotonic() + seconds}
         # Caller holds the per-target lock; readers see an atomic update.
@@ -194,7 +196,8 @@ class Session:
                 old_socket = Path(old['socket'])
                 if old_socket.exists() and self.socket_listening(old_socket) and not self.expired(old):
                     print(f'{self.target}: reusing existing connection; no password needed, '
-                          'no new process or lifetime renewal.')
+                          'no new process or lifetime renewal. To change the lifetime: '
+                          f'luffy fullpower extend|reset {self.target} DURATION')
                     return self.status()
                 if self.launcher_alive(old):
                     raise SessionError('A login is already starting; check its terminal first')
@@ -242,6 +245,47 @@ class Session:
                 raise
         print(f'{self.target}: SESSION ON | background | identity verified. '
               f'Terminal may close. Stop: luffy fullpower off {self.target}')
+        print(f'   Lifetime: {self.lifetime(self.read())}')
+        return 0
+
+    def renew(self, operation, seconds=None):
+        # Same human-terminal guard as ON: changing a lifetime is the user's decision.
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise SessionError(f'{operation} requires the user in an interactive local terminal')
+        with self.lock():
+            try:
+                data = self.read()
+            except FileNotFoundError:
+                raise SessionError(f'No session to {operation}; user runs: '
+                                   f'luffy fullpower on {self.target} --password') from None
+            if not data.get('background'):
+                raise SessionError(f'{operation} applies only to sessions started by ON; '
+                                   'this one is starting or externally attached')
+            if self.expired(data):
+                raise SessionError('Session expired; run ON again in your terminal')
+            socket = Path(data['socket'])
+            self.verify(socket)
+            if operation == 'extend':
+                if data.get('expires_at') is None:
+                    raise SessionError('This session has no timer to extend; it lasts until OFF. '
+                                       'Add one with: reset TARGET DURATION')
+                total, base = data['expires_at'] - time.time() + seconds, data.get('duration')
+            else:
+                total = base = seconds if seconds is not None else data.get('duration')
+                if total is None:
+                    raise SessionError('No recorded duration to restore; use: reset TARGET DURATION')
+            # A new generation makes the old timer exit, and also stops a timer that already
+            # saw the old deadline from closing the renewed session. No re-authentication.
+            self.save(socket, owned=data['owned'], background=True, seconds=total, duration=base)
+            try:
+                self.start_timer(self.read())
+            except BaseException:
+                # Fail closed: never leave a timed session running without its timer.
+                self.close_socket(socket)
+                self.cleanup(self.read())
+                raise
+        label = 'EXTENDED' if operation == 'extend' else 'RESET'
+        print(f'{self.target}: LIFETIME {label} | no new login')
         print(f'   Lifetime: {self.lifetime(self.read())}')
         return 0
 

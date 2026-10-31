@@ -55,8 +55,12 @@ a duration last until OFF/disconnect; with one they expire after that elapsed nu
 of seconds. Status shows remaining time/deadline. See [targets.md](targets.md).
 Key targets retain their ssh-agent TTL. Repeated ON no longer reloads a
 loaded key or silently resets its TTL, even when a different duration is supplied.
-Choose a new duration with an explicit OFF followed by ON. Failed verification of
-a loaded key reports UNKNOWN rather than reloading it.
+Failed verification of a loaded key reports UNKNOWN rather than reloading it.
+
+Change a running lifetime explicitly with `luffy fullpower extend [TARGET] DURATION`
+(adds to the time left) or `reset [TARGET] [DURATION]` (restarts the countdown from
+now; without DURATION it reuses the last duration). The connection stays up, so
+foreground commands and transfers are not interrupted. See [targets.md](targets.md).
 
 An old foreground/external connection is reused in place and identified as such;
 it is not silently converted or restarted. To migrate, close that target and

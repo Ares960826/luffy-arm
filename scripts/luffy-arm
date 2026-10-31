@@ -46,6 +46,11 @@ usage: luffy-arm <command> [args]
     fullpower on|off|status
     fullpower on [TARGET] [DURATION] [--password]
                                   duration in seconds or units (2h, 1h30m)
+    fullpower extend [TARGET] DURATION
+                                  add DURATION to the time left
+    fullpower reset [TARGET] [DURATION]
+                                  restart the countdown from now (default: last duration)
+                                  key targets ask for the passphrase; password targets don't
     fullpower off|status TARGET    close/check only that server's session
     fullpower off --all            close all registered sessions and key gates
     fullpower status --all         check all registered targets

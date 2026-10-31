@@ -30,6 +30,7 @@ class Session:
     def on(self, password, seconds=None):
         if not password: raise SessionError('Add --password')
         print(json.dumps([self.target, 'on', password, seconds])); return 0
+    def renew(self, operation, seconds=None): print(json.dumps([self.target, operation, seconds])); return 0
     def off(self): print(json.dumps([self.target, 'off'])); return 0
     def status(self): print(json.dumps([self.target, 'status'])); return 0
 ''')
@@ -73,6 +74,27 @@ class Session:
         self.assertEqual(result.stdout.splitlines()[-2:], ['on', '3600'])
         result = self.invoke('fullpower-off', 'cluster')
         self.assertEqual(json.loads(result.stdout.splitlines()[-1]), ['cluster', 'off'])
+
+    def test_extend_and_reset_route_to_both_login_modes(self):
+        cases = [(('extend', 'cluster', '2h'), ['cluster', 'extend', 7200]),
+                 (('reset', 'cluster', '60'), ['cluster', 'reset', 60]),
+                 (('reset', 'cluster'), ['cluster', 'reset', None])]
+        for args, expected in cases:
+            result = self.invoke('fullpower', *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1]), expected)
+        self.assertEqual(self.invoke('fullpower', 'extend', 'lab', '2h').stdout.splitlines()[-2:], ['extend', '7200'])
+        self.assertEqual(self.invoke('fullpower', 'extend', '2h').stdout.splitlines()[-2:], ['extend', '7200'])
+        self.assertEqual(self.invoke('fullpower', 'reset', 'lab').stdout.splitlines()[-1], 'reset')
+
+    def test_bad_extend_and_reset_never_reach_backend(self):
+        for args in [('extend', 'cluster'), ('extend',), ('extend', 'cluster', '2h', '--password'),
+                     ('reset', 'cluster', '--password'), ('extend', 'cluster', '1', '2'),
+                     ('reset', '--all'), ('extend', '--all'), ('extend', 'cluster', '0')]:
+            result = self.invoke('fullpower', *args)
+            self.assertEqual(result.returncode, 2, args)
+            self.assertNotIn('"extend"', result.stdout)
+            self.assertNotIn('"reset"', result.stdout)
 
     def test_missing_flag_and_wrong_mode_fail(self):
         self.assertIn('Add --password', self.invoke('fullpower', 'on', 'cluster', '120000').stderr)

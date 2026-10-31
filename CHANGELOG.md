@@ -3,6 +3,14 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.9.0] — 2026-10-31
+
+- Add `fullpower extend [TARGET] DURATION` (adds to the time left) and
+  `fullpower reset [TARGET] [DURATION]` (restarts the countdown from now). The
+  connection stays up. Password targets need no new password; key targets re-add the
+  key, so the human types the passphrase and a failure leaves the expiry unchanged.
+- Key-gate status now shows the recorded time left. Repeated ON still never renews.
+
 ## [1.8.0] — 2026-09-26
 
 - Unify key and password targets under `target add`, `target default`, and `tlist`.

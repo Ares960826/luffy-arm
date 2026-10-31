@@ -133,13 +133,13 @@ def all_targets(operation, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scope', choices=['key', 'all'])
-    parser.add_argument('operation', choices=['on', 'off', 'status'], nargs='?', default='status')
+    parser.add_argument('operation', choices=['on', 'extend', 'reset', 'off', 'status'], nargs='?', default='status')
     parser.add_argument('args', nargs='*')
     args = parser.parse_args()
     try:
         root = state_root()
         if args.scope == 'all':
-            if args.operation == 'on' or args.args:
+            if args.operation not in ('off', 'status') or args.args:
                 parser.error('--all supports only off and status')
             return all_targets(args.operation, root)
         with lock(root, 'lifecycle.lock', shared=True), lock(root, key_lock_name()):

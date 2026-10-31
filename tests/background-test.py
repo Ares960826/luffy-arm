@@ -168,6 +168,94 @@ class Background(unittest.TestCase):
         self.wait_until(lambda: self.process_exited(new['timer_pid']))
         self.assertFalse(record.exists())
 
+    def renew(self, *args):
+        # The human-terminal guard is covered by test_renew_requires_human_terminal.
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import power; '
+                'sys.stdin.isatty=lambda: True; sys.stdout.isatty=lambda: True; '
+                'sys.exit(power.main(sys.argv[2:]))')
+        return subprocess.run([sys.executable, '-c', code, str(self.scripts), *args],
+                              capture_output=True, text=True, env=self.env, timeout=10)
+
+    def start(self, seconds=None):
+        child = self.launch('one', seconds)
+        child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0)
+        return json.loads((self.root / 'sessions/one.json').read_text())
+
+    def test_extend_outlives_original_deadline_without_new_login(self):
+        old = self.start(2)
+        result = self.renew('extend', 'one', '3')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('LIFETIME EXTENDED', result.stdout)
+        record = self.root / 'sessions/one.json'
+        new = json.loads(record.read_text())
+        self.assertAlmostEqual(new['expires_at'], old['expires_at'] + 3, delta=.5)
+        self.assertEqual(new['socket'], old['socket'])
+        self.assertEqual(new['duration'], 2)
+        self.wait_until(lambda: self.process_exited(old['timer_pid']))
+        time.sleep(max(0, old['expires_at'] - time.time()) + .5)
+        self.assertEqual(self.command('fullpower', 'status', 'one').returncode, 0)
+        self.assertEqual((self.root / 'starts').read_text().splitlines(), ['start'])
+        self.wait_until(lambda: not record.exists(), timeout=8)
+        self.assertFalse(Path(new['socket']).exists())
+        self.wait_until(lambda: self.process_exited(new['timer_pid']))
+
+    def test_reset_restarts_from_now_with_last_or_new_duration(self):
+        old = self.start(100)
+        time.sleep(.5)
+        result = self.renew('reset', 'one')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('LIFETIME RESET', result.stdout)
+        record = self.root / 'sessions/one.json'
+        restarted = json.loads(record.read_text())
+        self.assertAlmostEqual(restarted['expires_at'], time.time() + 100, delta=1)
+        self.assertGreater(restarted['expires_at'], old['expires_at'])
+        self.wait_until(lambda: self.process_exited(old['timer_pid']))
+        # A shorter reset is honoured, and the new timer really closes the session.
+        self.assertEqual(self.renew('reset', 'one', '1').returncode, 0)
+        self.wait_until(lambda: not record.exists())
+        self.assertFalse(Path(restarted['socket']).exists())
+
+    def test_untimed_session_cannot_extend_but_reset_adds_timer(self):
+        self.start()
+        record = self.root / 'sessions/one.json'
+        for args in (('extend', 'one', '60'), ('reset', 'one')):
+            result = self.renew(*args)
+            self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIsNone(json.loads(record.read_text())['expires_at'])
+        self.assertEqual(self.renew('reset', 'one', '1').returncode, 0)
+        self.wait_until(lambda: not record.exists())
+
+    def test_renew_refuses_absent_expired_and_external_sessions(self):
+        result = self.renew('extend', 'one', '60')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('No session', result.stderr)
+        self.start(100)
+        record = self.root / 'sessions/one.json'
+        data = json.loads(record.read_text())
+        original = dict(data)
+        data['expires_at'] = time.time() - 1
+        record.write_text(json.dumps(data))
+        result = self.renew('extend', 'one', '60')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('expired', result.stderr)
+        original['background'] = False
+        record.write_text(json.dumps(original))
+        result = self.renew('reset', 'one', '60')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('started by ON', result.stderr)
+        self.assertEqual(json.loads(record.read_text()), original)
+
+    def test_renew_requires_human_terminal(self):
+        self.start(100)
+        record = self.root / 'sessions/one.json'
+        before = record.read_text()
+        for args in (('extend', 'one', '60'), ('reset', 'one')):
+            result = self.command('fullpower', *args)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('interactive local terminal', result.stderr)
+        self.assertEqual(record.read_text(), before)
+
     def test_cli_all_off_reports_bad_record_without_crashing_and_cleans_other_target(self):
         child = self.launch('two')
         child.communicate(timeout=10)

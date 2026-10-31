@@ -1,7 +1,7 @@
 ---
 name: luffy-arm
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 description: Use when a local AI agent needs to reach into a remote Linux server over SSH — to explore data, run commands, inspect logs, diagnose something on the server, or pull data down to the local machine — or to set up that SSH access for the first time. Triggers include "luffy-arm", "connect to my server", "ssh into the remote box", "explore/poke around the server", "run this on the server", "download/fetch data from the server", "set up remote access", "reverse remote-ssh", 远程服务器, 远程开发. Not for purely local work, and not for moving the agent or its config onto the server.
 ---
 
@@ -138,7 +138,9 @@ edit/write **as themselves**, full-power mode is available — treat it as a loa
   the passphrase. Never auto-load the key, never make it passphrase-less, never add it to
   ssh-agent on their behalf, never enable it "to save a step" (that removes the gate = INV-3).
   Repeated ON now leaves an already loaded, verified key and its expiry unchanged.
-  A new duration requires an explicit OFF followed by ON. Lifecycle operations require
+  To change a running lifetime, the user runs `luffy fullpower extend [TARGET] DURATION` (adds
+  to the time left) or `luffy fullpower reset [TARGET] [DURATION]` (restarts the countdown).
+  Never run these for them. Lifecycle operations require
   local Python 3 for kernel locks; locks are automatically released on process exit.
 - **Dedicated switch operations:** the plugin bundles two companion skills because current skill
   hosts expose each slash-invokable operation as an independent skill (there is no nested-skill

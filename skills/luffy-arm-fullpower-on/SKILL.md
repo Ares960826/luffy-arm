@@ -1,7 +1,7 @@
 ---
 name: luffy-arm-fullpower-on
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 description: Use when the user explicitly asks to turn on, enable, open, or arm luffy-arm full-power mode, including "turn on full power", "enable full-power", 打开 full power, 开启全功率模式. Check layered host status first and reuse an already-ON dedicated gate; gate state and effective ADMIN_USER access are distinct. The agent never loads the key for them.
 ---
 
@@ -28,6 +28,8 @@ targets are in scope and the intended target is unclear, ask which one first.
 New password connections detach after authentication; old foreground connections
 need an explicit OFF/ON by the human to migrate. Neither repeated session ON nor
 repeated key-gate ON silently renews a lifetime or creates another managed connection.
+If the user wants more time, show them `luffy fullpower extend [TARGET] DURATION` or
+`luffy fullpower reset [TARGET] [DURATION]` to run themselves. Never run either for them.
 
 1. Confirm the user explicitly asked to enable full-power. Never infer consent from a task that
    merely needs write access.

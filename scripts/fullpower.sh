@@ -3,7 +3,7 @@
 # Loading that key into ssh-agent = dedicated gate ON; removing it = dedicated gate OFF.
 # Other SSH credentials may still authenticate as ADMIN_USER, so gate state and effective
 # user capability are reported separately.
-# Usage: bash scripts/fullpower.sh [on [seconds] | off | status]
+# Usage: bash scripts/fullpower.sh [on [seconds] | extend DURATION | reset [DURATION] | off | status]
 set -euo pipefail
 if [[ "${1:-}" == --locked ]]; then
   shift  # Internal entry; lifecycle.py already holds the global/key locks.
@@ -20,7 +20,57 @@ source "$PARAMS"
 : "${FULLPOWER_TTL:=3600}"
 : "${FULLPOWER_AGENT_SOCKET:=$HOME/.config/luffy-arm/fullpower-agent.sock}"
 
+# ssh-agent cannot report a key's remaining lifetime, so ON/extend/reset record it here.
+KEY_STATE_DIR="${LUFFY_ARM_STATE_DIR:-$HOME/.config/luffy-arm}/key-gates"
+EXPIRY_FILE="$KEY_STATE_DIR/${ADMIN_KEY//[^A-Za-z0-9._-]/_}"
+MAX_TTL=2147483647
+
 fp() { ssh-keygen -lf "$ADMIN_KEY.pub" 2>/dev/null | awk '{print $2}'; }
+
+# Print a duration (3600, 2h, 1h30m) as positive seconds, or fail.
+to_seconds() {
+  local value="$1" total=0 count unit pattern='^([0-9]+)([smhdw]?)(.*)$' valid='^([0-9]+[smhdw]?)+$'
+  [[ "$value" =~ $valid ]] || return 1
+  while [[ -n "$value" && "$value" =~ $pattern ]]; do
+    count="${BASH_REMATCH[1]}"; unit="${BASH_REMATCH[2]}"; value="${BASH_REMATCH[3]}"
+    [[ ${#count} -le 10 ]] || return 1
+    case "$unit" in
+      m) total=$((total + 10#$count * 60)) ;;
+      h) total=$((total + 10#$count * 3600)) ;;
+      d) total=$((total + 10#$count * 86400)) ;;
+      w) total=$((total + 10#$count * 604800)) ;;
+      *) total=$((total + 10#$count)) ;;
+    esac
+  done
+  (( total > 0 && total <= MAX_TTL )) || return 1
+  echo "$total"
+}
+
+record_expiry() {  # $1=seconds from now, $2=duration a bare reset restores
+  local tmp
+  if ! { mkdir -p "$KEY_STATE_DIR" && chmod 700 "$KEY_STATE_DIR" &&
+         tmp="$(mktemp "$KEY_STATE_DIR/.expiry.XXXXXX")" &&
+         printf '%s %s\n' "$(( $(date +%s) + $1 ))" "$2" > "$tmp" && mv -f "$tmp" "$EXPIRY_FILE"; }; then
+    echo "⚠️  Could not record the expiry; the key's real lifetime is unaffected." >&2
+  fi
+}
+
+read_expiry() {  # Sets EXPIRES_AT and BASE_TTL; fails when nothing usable is recorded.
+  local number='^[0-9]+$'
+  EXPIRES_AT=""; BASE_TTL=""
+  [[ -f "$EXPIRY_FILE" ]] && read -r EXPIRES_AT BASE_TTL < "$EXPIRY_FILE" || return 1
+  [[ "$EXPIRES_AT" =~ $number && "$BASE_TTL" =~ $number ]]
+}
+
+print_lifetime() {
+  local remaining deadline
+  if read_expiry && remaining=$((EXPIRES_AT - $(date +%s))) && (( remaining > 0 )); then
+    deadline="$(date -d "@$EXPIRES_AT" 2>/dev/null || date -r "$EXPIRES_AT" 2>/dev/null || echo unknown)"
+    echo "   LIFETIME: ~${remaining}s remaining; expires $deadline."
+  else
+    echo "   LIFETIME: not recorded. Set one with: fullpower reset DURATION"
+  fi
+}
 
 agent_socket() {
   if [[ -S "$FULLPOWER_AGENT_SOCKET" ]]; then
@@ -182,7 +232,8 @@ case "${1:-status}" in
     if agent_state; then
       if auth_probe; then
         echo "🟢 DEDICATED GATE: ALREADY ON — reused for $AUTH_IDENTITY; expiry unchanged."
-        echo "   No key reloaded. To choose a new duration, explicitly turn OFF, then ON."
+        print_lifetime
+        echo "   No key reloaded. To change the lifetime: fullpower extend DURATION | reset [DURATION]."
         exit 0
       fi
       echo "🟡 Key is already loaded, but remote access is unverified; no reload or renewal."
@@ -223,10 +274,74 @@ case "${1:-status}" in
       [[ -n "$AUTH_DETAIL" ]] && echo "   ssh probe: $AUTH_DETAIL"
       exit 1
     fi
+    if ttl_seconds="$(to_seconds "$ttl")"; then
+      record_expiry "$ttl_seconds" "$ttl_seconds"
+    else
+      rm -f "$EXPIRY_FILE"
+    fi
     echo "🟢 DEDICATED GATE: ON (auto-off in ~${ttl}s)."
     echo "   Shared across conversations through $FULLPOWER_AGENT_SOCKET."
     echo "   REMOTE IDENTITY: $AUTH_IDENTITY via the dedicated luffy-arm-admin credential."
     echo "   EFFECTIVE PERMISSIONS: those of $ADMIN_USER; verify target-path write and sudo separately."
+    ;;
+  extend|reset)
+    operation="$1"; duration="${2:-}"
+    if agent_state; then
+      :
+    else
+      agent_rc=$?
+      if [[ $agent_rc -eq 1 ]]; then
+        echo "🔴 Dedicated key is not loaded; nothing to $operation. Turn it on: fullpower on [DURATION]"
+        exit 1
+      fi
+      echo "🟡 DEDICATED GATE: UNKNOWN — $AGENT_DETAIL; no change made."
+      exit 3
+    fi
+    [[ -f "$ADMIN_KEY" ]] || { echo "❌ Missing admin key $ADMIN_KEY."; exit 1; }
+    if [[ -n "$duration" ]]; then
+      seconds="$(to_seconds "$duration")" || {
+        echo "❌ Invalid duration '$duration'. Use positive seconds (3600) or units (2h, 1h30m)."
+        exit 2
+      }
+    elif [[ "$operation" == extend ]]; then
+      echo "Usage: fullpower extend DURATION"; exit 2
+    fi
+    if [[ "$operation" == extend ]]; then
+      remaining=0
+      read_expiry && remaining=$((EXPIRES_AT - $(date +%s)))
+      if (( remaining <= 0 )); then
+        echo "🟡 Time left is not recorded (gate turned on by an older version?), so it cannot be extended."
+        echo "   Use: fullpower reset DURATION"
+        exit 1
+      fi
+      new_ttl=$((remaining + seconds)); base_ttl="$BASE_TTL"
+    elif [[ -n "$duration" ]]; then
+      new_ttl="$seconds"; base_ttl="$seconds"
+    else
+      if read_expiry; then
+        new_ttl="$BASE_TTL"
+      else
+        new_ttl="$(to_seconds "$FULLPOWER_TTL")" || { echo "❌ Invalid FULLPOWER_TTL: $FULLPOWER_TTL"; exit 2; }
+      fi
+      base_ttl="$new_ttl"
+    fi
+    (( new_ttl <= MAX_TTL )) || { echo "❌ Lifetime would exceed $MAX_TTL seconds; no change made."; exit 2; }
+    SSH_AUTH_SOCK="$(agent_socket)"; export SSH_AUTH_SOCK
+    # Re-adding a loaded key replaces its lifetime in ssh-agent. It needs the passphrase, and a
+    # failed attempt leaves the key and its current expiry as they were.
+    if ! ssh-add -t "$new_ttl" "$ADMIN_KEY"; then
+      echo "🟡 Lifetime unchanged: the key was not re-added."
+      exit 1
+    fi
+    record_expiry "$new_ttl" "$base_ttl"
+    if ! auth_probe; then
+      echo "🟡 Lifetime updated (~${new_ttl}s), but remote access is unverified."
+      [[ -z "$AUTH_DETAIL" ]] || echo "   $AUTH_DETAIL"
+      exit 3
+    fi
+    [[ "$operation" == extend ]] && label=EXTENDED || label=RESET
+    echo "🟢 DEDICATED GATE: LIFETIME $label for $AUTH_IDENTITY."
+    print_lifetime
     ;;
   close-safe)
     # Local mux controls only: never opens a new connection or kills unrelated SSH.
@@ -249,6 +364,7 @@ case "${1:-status}" in
     if socket="$(agent_socket 2>/dev/null)"; then
       SSH_AUTH_SOCK="$socket" ssh-add -d "$ADMIN_KEY" 2>/dev/null || true
     fi
+    rm -f "$EXPIRY_FILE"
     ssh -O exit "$ADMIN_ALIAS" 2>/dev/null || true  # drop any leftover multiplexed connection (older configs)
     # Verify the dedicated credential separately from any alternate key that reaches ADMIN_USER.
     if auth_probe; then
@@ -283,6 +399,7 @@ case "${1:-status}" in
       echo "🟢 DEDICATED GATE: ON — luffy-arm-admin authenticates through $ADMIN_ALIAS."
       echo "   REMOTE IDENTITY: $AUTH_IDENTITY."
       echo "   EFFECTIVE PERMISSIONS: those of $AUTH_IDENTITY; verify target-path write and sudo separately."
+      if agent_state; then print_lifetime; fi
     else
       probe_rc=$?
       if agent_state; then
@@ -312,6 +429,6 @@ case "${1:-status}" in
     fi
     ;;
   *)
-    echo "Usage: bash scripts/fullpower.sh [on [seconds] | off | status]"; exit 1
+    echo "Usage: bash scripts/fullpower.sh [on [seconds] | extend DURATION | reset [DURATION] | off | status]"; exit 1
     ;;
 esac

@@ -61,6 +61,7 @@ if [[ "${1:-}" == "-l" && "${MOCK_KEY_LOADED:-no}" == yes ]]; then
   echo '256 SHA256:admin-fingerprint luffy-arm-admin (ED25519)'; exit 0
 fi
 if [[ "${1:-}" == "-t" ]]; then
+  [[ "${MOCK_ADD_FAIL:-no}" == yes ]] && exit 1
   echo "$*" >> "$LUFFY_TEST_ROOT/add-calls"
   exit 0
 fi
@@ -70,7 +71,8 @@ EOF
 chmod +x "$TMP/bin/ssh" "$TMP/bin/ssh-keygen" "$TMP/bin/ssh-add"
 
 run_case() {
-  local strict="$1" alternate="$2" operation="$3"
+  local strict="$1" alternate="$2"
+  shift 2
   set +e
   OUTPUT="$({
     LUFFY_TEST_ROOT="$TMP" \
@@ -79,7 +81,7 @@ run_case() {
     PATH="$TMP/bin:$PATH" \
     MOCK_STRICT_STATE="$strict" \
     MOCK_ALT_STATE="$alternate" \
-    bash "$ROOT/scripts/fullpower.sh" "$operation"
+    bash "$ROOT/scripts/fullpower.sh" "$@"
   } 2>&1)"
   RC=$?
   set -e
@@ -151,5 +153,69 @@ contains "DEDICATED GATE: ON"
 # Publishing the previously shared socket must never make it a self-referential link.
 [[ -S "$TMP/home/.config/luffy-arm/fullpower-agent.sock" ]]
 [[ ! -L "$TMP/home/.config/luffy-arm/fullpower-agent.sock" ]]
+
+# --- extend / reset
+last_ttl() { tail -1 "$TMP/add-calls" | awk '{print $2}'; }
+run_case deny deny off
+[[ $RC -eq 0 ]]
+rm -f "$TMP/add-calls"
+
+export MOCK_KEY_LOADED=no
+run_case deny deny extend 1h
+[[ $RC -eq 1 ]]
+contains "nothing to extend"
+[[ ! -e "$TMP/add-calls" ]]
+
+export MOCK_KEY_LOADED=yes
+run_case allow deny extend 1h
+[[ $RC -eq 1 ]]
+contains "not recorded"
+[[ ! -e "$TMP/add-calls" ]]
+
+run_case allow deny extend
+[[ $RC -eq 2 ]]
+run_case allow deny reset nonsense
+[[ $RC -eq 2 ]]
+[[ ! -e "$TMP/add-calls" ]]
+
+run_case allow deny reset 1h
+[[ $RC -eq 0 ]]
+contains "LIFETIME RESET"
+[[ "$(last_ttl)" == 3600 ]]
+
+run_case allow deny status
+[[ $RC -eq 0 ]]
+contains "remaining; expires"
+
+run_case allow deny extend 1h30m
+[[ $RC -eq 0 ]]
+contains "LIFETIME EXTENDED"
+ttl="$(last_ttl)"
+(( ttl > 8990 && ttl <= 9000 ))
+
+# Failed re-add: reports unchanged and keeps the recorded expiry.
+before="$(cat "$TMP/home/.config/luffy-arm/key-gates/"*)"
+export MOCK_ADD_FAIL=yes
+run_case allow deny reset 60
+[[ $RC -eq 1 ]]
+contains "Lifetime unchanged"
+unset MOCK_ADD_FAIL
+[[ "$(cat "$TMP/home/.config/luffy-arm/key-gates/"*)" == "$before" ]]
+
+# Bare reset restores the last chosen duration, not the extended total.
+run_case allow deny reset
+[[ $RC -eq 0 ]]
+[[ "$(last_ttl)" == 3600 ]]
+
+# Repeated ON still leaves the lifetime alone.
+calls="$(wc -l < "$TMP/add-calls")"
+run_case allow deny on
+contains "ALREADY ON"
+contains "remaining; expires"
+[[ "$(wc -l < "$TMP/add-calls")" == "$calls" ]]
+
+export MOCK_KEY_LOADED=no
+run_case deny deny off
+[[ -z "$(ls -A "$TMP/home/.config/luffy-arm/key-gates")" ]]
 
 echo "fullpower layered-state regression tests: passed"

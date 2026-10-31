@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/version-v1.8.0-brightgreen.svg" alt="Version v1.8.0">
+  <img src="https://img.shields.io/badge/version-v1.9.0-brightgreen.svg" alt="Version v1.9.0">
 </p>
 
 **Give a *local* AI coding agent a remote hand.** The agent's brain — its process,
@@ -233,6 +233,8 @@ luffy-arm fullpower on|off     # opt-in write-as-yourself (you type the passphra
 luffy-arm fullpower on TARGET --password # selected server, you type the password
 luffy-arm fullpower on TARGET 120000 --password # elapsed lifetime in seconds
 luffy-arm tlist                         # discover registered server names
+luffy-arm fullpower extend [TARGET] 2h   # add 2h to the time left
+luffy-arm fullpower reset [TARGET] [2h]  # restart the countdown from now
 luffy-arm fullpower off|status TARGET    # close/check the selected session
 luffy-arm fullpower off --all           # shut down registered sessions and key gates
 luffy-arm fullpower status --all        # inspect all registered targets
