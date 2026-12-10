@@ -3,6 +3,28 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.10.0] — 2026-12-10
+
+Agents never start logins to password targets.
+
+- `scripts/login-guard.py`: PreToolUse hook for Claude Code and Codex, registered by
+  `install.sh` by default (`LUFFY_ARM_NO_GUARD=1` skips) and managed with
+  `luffy guard status|on|off` (`scripts/hooks.py`; other hooks and settings are kept,
+  the config is backed up first). For registered password targets (host plus resolved
+  addresses) it blocks agent commands, executed scripts and written code files that run
+  ssh/scp/sftp/rsync/nc/ssh-keyscan/... against them, or reuse a luffy socket, without
+  `ProxyCommand=false`. `session.py` calls, safe
+  reuse wrappers and `ssh -G` pass; retries are allowed only through `session.py run`.
+- Skill: "Agent conduct" for password targets (`references/user-sessions.md`, pointer in
+  `SKILL.md`). Every agent action, retries included, rides the live session via
+  `session.py run`; no plain `ssh`/`ssh -S`, test logins or probes; only the human runs ON.
+  A background script using plain `ssh -S` with a stale socket fell back to a fresh login
+  every minute and kept a server's fail2ban banning the user's IP.
+- Password-session ON: when SSH exits 255, probe each resolved address of the target once
+  by plain TCP (no SSH, no credentials) and say whether every address refused (server or
+  network side, often a fail2ban ban after failed logins: wait, then retry once) or the
+  server accepts connections (the failure was authentication, host key or cancellation).
+
 ## [1.9.0] — 2026-10-31
 
 - Add `fullpower extend [TARGET] DURATION` (adds to the time left) and

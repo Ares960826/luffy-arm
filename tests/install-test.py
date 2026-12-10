@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upgrade an isolated skill installation; never touch agent config or CLI links."""
+"""Upgrade an isolated skill installation; agent config only under a temporary HOME."""
 import json
 import os
 from pathlib import Path
@@ -23,7 +23,13 @@ class Install(unittest.TestCase):
             state.mkdir()
             sentinel = state / 'params.sh'
             sentinel.write_text('preserve private config')
-            env = dict(os.environ, LUFFY_ARM_DIR=str(skills), LUFFY_ARM_NO_CLI='1',
+            home = root / 'home'
+            (home / '.claude').mkdir(parents=True)
+            (home / '.codex').mkdir()
+            settings = home / '.claude/settings.json'
+            settings.write_text(json.dumps({'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': []}]}}))
+            # HOME is isolated: the installer registers its hook in the fake agent configs only.
+            env = dict(os.environ, HOME=str(home), LUFFY_ARM_DIR=str(skills), LUFFY_ARM_NO_CLI='1',
                        LUFFY_ARM_STATE_DIR=str(state))
             result = subprocess.run(['bash', str(source / 'install.sh')], env=env,
                                     capture_output=True, text=True, timeout=20)
@@ -38,7 +44,24 @@ class Install(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), 'luffy-arm ' + version)
             for skill in [installed, skills / 'luffy-arm-fullpower-on', skills / 'luffy-arm-fullpower-off']:
                 self.assertIn('  version: "' + version + '"', (skill / 'SKILL.md').read_text())
-            for name in ('targets.py', 'power.py', 'session.py', 'lifecycle.py', 'fullpower-route.sh'):
+            guard = str((installed / 'scripts/login-guard.py').resolve())
+            for config in (settings, home / '.codex/hooks.json'):
+                pre = json.loads(config.read_text())['hooks']['PreToolUse']
+                commands = [h['command'] for e in pre for h in e['hooks']]
+                self.assertEqual([c for c in commands if 'login-guard.py' in c], [commands[0]])
+                self.assertTrue(commands[0].endswith(guard))
+            self.assertEqual(len(json.loads(settings.read_text())['hooks']['PreToolUse']), 2)
+            rerun = subprocess.run(['bash', str(source / 'install.sh')], env=env,
+                                   capture_output=True, text=True, timeout=20)
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertEqual(len(json.loads(settings.read_text())['hooks']['PreToolUse']), 2)
+            skipped = root / 'home2'
+            (skipped / '.claude').mkdir(parents=True)
+            subprocess.run(['bash', str(source / 'install.sh')], timeout=20, capture_output=True,
+                           env=dict(env, HOME=str(skipped), LUFFY_ARM_NO_GUARD='1'), check=True)
+            self.assertFalse((skipped / '.claude/settings.json').exists())
+            for name in ('targets.py', 'power.py', 'session.py', 'lifecycle.py', 'fullpower-route.sh',
+                         'login-guard.py', 'hooks.py'):
                 self.assertEqual((installed / 'scripts' / name).read_bytes(), (source / 'scripts' / name).read_bytes())
 
 

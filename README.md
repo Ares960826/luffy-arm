@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/version-v1.9.0-brightgreen.svg" alt="Version v1.9.0">
+  <img src="https://img.shields.io/badge/version-v1.10.0-brightgreen.svg" alt="Version v1.10.0">
 </p>
 
 **Give a *local* AI coding agent a remote hand.** The agent's brain — its process,
@@ -54,6 +54,11 @@ credentials to a shared box. luffy-arm is that channel, with guardrails.
 2. 👁 **data read-only (ACL)** — `cc` reads your `READ_ROOTS`; secrets are carved out.
 3. ♻ **per-project version control** — `WORK_DIRS` are writable; you snapshot per project.
 4. 🗄 **local authoritative copy** — your local source is the ground truth.
+
+🛡 **agents never start logins** — for servers you log in to with a password, every agent
+action rides the session you opened. A PreToolUse hook (Claude Code + Codex, installed by
+default, `luffy guard status|on|off`) blocks agent commands and scripts that would log in
+directly, so a stray background loop cannot get your IP banned or your account locked.
 
 Optional 📓 **command auditing** (off by default): a server-side `sshd` wrapper logs every
 command the agent runs as `cc` to the root-owned journal — *detect, not prevent*. Turn it

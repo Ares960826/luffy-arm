@@ -79,6 +79,43 @@ without another authentication attempt. Agent actions require normal task author
 opening the connection is not blanket permission to write, delete or submit jobs.
 Host execution is still needed when the agent's sandbox blocks the control socket.
 
+### Agent conduct
+
+The agent holds no password, so any login it starts can only fail, and failed logins
+add up: servers commonly ban the source IP after a few (fail2ban), and some lock the
+account itself. A ban hits the human and every agent sharing that IP, and can cut the
+live session too. The rules below keep every agent action on the session the human opened.
+
+- **One path.** Every command, foreground or background, goes through
+  `session.py run TARGET '...'`. It reuses the live session and can never open a new
+  login. Pull data the same way (`session.py run TARGET 'tar cf - DIR' > local.tar`).
+  A tool that needs its own SSH command (rsync `-e`, scp) uses a wrapper that reuses the
+  session with `-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`, so a dead
+  session fails locally. Hard guardrail: no plain `ssh`/`scp`/`rsync`/`sftp` to the target
+  host, no `ssh -S` with a socket path copied from `/tmp/luffy-session-*` (paths change at
+  every ON, and plain `ssh -S` silently falls back to a fresh login when the socket is gone),
+  and no `BatchMode` "test logins".
+- **Retry through the session.** A watcher may keep polling and retrying, always with
+  `session.py run`: while the session is OFF / NOT VERIFIED that call fails locally without
+  touching the server, and it succeeds again once the user reopens the session. On the
+  first OFF the agent tells the user the session is down; the loop then waits for the
+  session, never for the server.
+- **Diagnose locally.** When the session is OFF or the host refuses connections, read
+  local evidence (session status, sleep log, processes, this conversation) and tell the
+  user. Port probes and test logins are not diagnosis tools for these targets; any single
+  probe needs the user's go-ahead.
+- **The human logs in.** Only the user runs ON, once, after any ban has had time to expire.
+  Before asking, check that no local process of this user still loops against the host.
+
+`scripts/login-guard.py` enforces this as a PreToolUse hook for Claude Code and Codex.
+It reads the registered password targets (host and resolved addresses) and blocks any
+agent command, executed script, or written code file that runs a network client
+(`ssh`, `scp`, `sftp`, `rsync`, `nc`, `ssh-keyscan`, ...) against them, or reuses a luffy
+socket, without `ProxyCommand=false`. `session.py` calls and `ssh -G` pass. `install.sh`
+registers it by default (`LUFFY_ARM_NO_GUARD=1` skips); the human checks or changes it with
+`luffy guard status|on|off`. Codex asks once to trust a new hook. It is a guardrail, not a
+boundary: a host name assembled at run time from variables can slip through.
+
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions
 and credentials are not modified. Closure may interrupt foreground commands/transfers
 using the connection; it sends no cancellation to independent remote jobs and

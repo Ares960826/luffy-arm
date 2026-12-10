@@ -188,13 +188,45 @@ class Sessions(unittest.TestCase):
         child = unittest.mock.Mock()
         child.wait.return_value = 255
         child.poll.return_value = 255
-        with patch.object(mod.sys.stdin, 'isatty', return_value=True), patch.object(mod.sys.stdout, 'isatty', return_value=True), patch.object(mod.subprocess, 'Popen', return_value=child) as runner:
-            with self.assertRaises(mod.SessionError):
+        with patch.object(mod.sys.stdin, 'isatty', return_value=True), patch.object(mod.sys.stdout, 'isatty', return_value=True), patch.object(mod.subprocess, 'Popen', return_value=child) as runner, patch.object(mod.Session, 'reachability', return_value=[('192.0.2.1', 'refused')]):
+            with self.assertRaises(mod.SessionError) as raised:
                 self.first.on(True)
+        self.assertIn('server or network side', str(raised.exception))
         command = runner.call_args[0][0]
         path = Path(command[command.index('-S') + 1])
         self.assertFalse(self.first.record.exists())
         self.assertFalse(path.parent.exists())
+
+    def test_login_failure_diagnosis(self):
+        cases = {
+            'dns': (255, None, 'does not resolve'),
+            'all-refused': (255, [('192.0.2.1', 'refused'), ('192.0.2.2', 'timed out')],
+                            'no address of one.invalid:22 accepts'),
+            'reachable': (255, [('192.0.2.1', 'refused'), ('192.0.2.2', 'open')],
+                          'authentication, host key or cancellation'),
+        }
+        for name, (rc, probe, expected) in cases.items():
+            with self.subTest(name), patch.object(mod.Session, 'reachability', return_value=probe):
+                message = self.first.login_failure(rc)
+                self.assertIn('exit 255', message)
+                self.assertIn(expected, message)
+        with patch.object(mod.Session, 'reachability') as probe:
+            self.assertEqual(self.first.login_failure(130), 'SSH login failed or was cancelled (exit 130)')
+            probe.assert_not_called()
+
+    def test_reachability_probes_local_addresses_only_by_tcp(self):
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        port = listener.getsockname()[1]
+        self.first.profile.update(host='127.0.0.1', port=port)
+        with patch.object(mod.subprocess, 'run') as runner, patch.object(mod.subprocess, 'Popen') as launcher:
+            self.assertEqual(self.first.reachability(), [('127.0.0.1', 'open')])
+            listener.close()
+            self.assertEqual(self.first.reachability(), [('127.0.0.1', 'refused')])
+            runner.assert_not_called()
+            launcher.assert_not_called()
 
     def test_kernel_locks_block_concurrent_on_and_shutdown(self):
         with self.first.lock(), patch.object(mod.sys.stdin, 'isatty', return_value=True), patch.object(mod.sys.stdout, 'isatty', return_value=True), patch.object(mod.subprocess, 'Popen') as runner:

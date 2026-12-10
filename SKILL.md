@@ -1,7 +1,7 @@
 ---
 name: luffy-arm
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 description: Use when a local AI agent needs to reach into a remote Linux server over SSH — to explore data, run commands, inspect logs, diagnose something on the server, or pull data down to the local machine — or to set up that SSH access for the first time. Triggers include "luffy-arm", "connect to my server", "ssh into the remote box", "explore/poke around the server", "run this on the server", "download/fetch data from the server", "set up remote access", "reverse remote-ssh", 远程服务器, 远程开发. Not for purely local work, and not for moving the agent or its config onto the server.
 ---
 
@@ -24,6 +24,12 @@ registered password sessions use the existing account and its actual permissions
   runs `luffy fullpower on TARGET --password` in their terminal. This path uses the
   existing account's permissions, not cc isolation. Do not run the cc installer or
   the default key gate (`scripts/fullpower.sh`) for it.
+  **Logins belong to the human.** Every agent action on a password target, including
+  background watchers and scripts, rides the live session through `session.py run`, and
+  every retry is another `session.py run`; when it reports OFF or NOT VERIFIED the agent
+  tells the user, who alone reopens it. The `login-guard.py` hook blocks direct logins. Read
+  [Agent conduct](references/user-sessions.md#agent-conduct) before writing any script
+  or loop that touches such a target.
   New password connections run in the background after human authentication.
   Repeated ON reuses them. For explicit all-target shutdown/status, call
   `python3 scripts/lifecycle.py all off` / `all status` on the host. OFF targets

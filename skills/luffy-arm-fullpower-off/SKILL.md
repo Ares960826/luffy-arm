@@ -1,7 +1,7 @@
 ---
 name: luffy-arm-fullpower-off
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 description: Use when the user asks to turn off, disable, close, or disarm luffy-arm full-power mode, including "turn off full power", "disable full-power", 关闭 full power, 退出全功率模式. Removes the dedicated admin key, verifies that credential is off, and reports alternate user-level SSH access separately.
 ---
 
