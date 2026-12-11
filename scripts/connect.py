@@ -20,7 +20,7 @@ so a background loop can never fail out of sight.
 
 usage:
   connect.py run TARGET -- COMMAND [ARGS...]   run one connection command under the budget
-  connect.py status [TARGET]                   show the budget of one or all targets
+  connect.py status [TARGET]                   show each target's count and the hooks
   connect.py reset TARGET                      human only: clear a STOPPED target
 Exit codes of run: the command's own code; 75 = refused locally, retry later
 (nothing was sent); 77 = STOPPED, stop retrying and tell the user.
@@ -309,7 +309,10 @@ def main(argv=None):
             names = argv or sorted(p.stem for p in (state_root() / 'targets').glob('*.json'))
             for name in names:
                 print(ledger.describe(name))
-            return 0
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import hooks
+            print('Hooks that enforce it:')
+            return hooks.main(['status'])
         if action == 'reset' and len(argv) == 1:
             ledger.reset(argv[0])
             ledger.event(argv[0], 'cleared', f'luffy-arm: {argv[0]} failed-login count cleared by the user.', 'reset')

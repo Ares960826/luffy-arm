@@ -3,6 +3,16 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.11.2] — 2026-12-11
+
+### Changed
+- The login budget is one mechanism with one name. `scripts/login-guard.py` is now
+  `scripts/login-budget.py`; `install.sh` replaces hook entries that still point to the
+  old name, and `hooks.py status` reports such entries as OUTDATED. `luffy guard` is gone:
+  `luffy connect status` shows each target's count and whether the hooks are registered.
+- The check that keeps agents from deleting or moving the hooks now covers the installed
+  scripts and the failure count only, not a source checkout being renamed.
+
 ## [1.11.1] — 2026-12-11
 
 ### Fixed

@@ -114,17 +114,17 @@ they keep a **login budget** per target, far inside those thresholds:
 - **Full power OFF is local.** A command for a key target's admin alias while its key is
   not loaded is refused before it connects; a watcher may keep waiting for the user to
   turn full power on.
-- **The user owns the guard.** Agents do not remove the hooks, clear the count or edit
+- **The user owns the hooks.** Agents do not remove the hooks, clear the count or edit
   them out of agent configs; the hook blocks those commands.
 
-`scripts/login-guard.py` enforces this as Claude Code and Codex hooks (PreToolUse,
+`scripts/login-budget.py` enforces this as Claude Code and Codex hooks (PreToolUse,
 PostToolUse, Claude's PostToolUseFailure, UserPromptSubmit). It knows each registered
 target by host, resolved addresses, params aliases and `~/.ssh/config` Host entries that
-point to it. `install.sh` always registers it; `luffy guard status` reports it, and
-`luffy connect status` shows each target's count. Codex asks once to trust a new or
+point to it. `install.sh` always registers it; `luffy connect status` shows each target's count and
+whether the hooks are registered. Codex asks once to trust a new or
 changed hook. To remove the hooks, the human runs
 `python3 <skills>/luffy-arm/scripts/hooks.py remove` in their own terminal. It is a
-guardrail, not a boundary: a host name assembled at run time from variables can slip
+safety net, not a boundary: a host name assembled at run time from variables can slip
 through, and so can a command another program runs on the agent's behalf.
 
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions

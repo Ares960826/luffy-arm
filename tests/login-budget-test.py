@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""login-guard.py: agents keep a small, visible login budget per target. Local only."""
+"""login-budget.py: agents keep a small, visible login budget per target. Local only."""
 import importlib.util
 import json
 import os
@@ -10,12 +10,12 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).parents[1] / 'scripts/login-guard.py'
+SCRIPT = Path(__file__).parents[1] / 'scripts/login-budget.py'
 # Example bad commands are data, kept out of this file so running it is not a login script.
 FIXTURES = Path(__file__).parent / 'fixtures'
-spec = importlib.util.spec_from_file_location('login_guard', SCRIPT)
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
+spec = importlib.util.spec_from_file_location('login_budget', SCRIPT)
+budget = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(budget)
 
 HOST = 'login.hpc.example.ac.uk'
 ADDRESSES = {'192.0.2.21', '192.0.2.22'}
@@ -41,7 +41,7 @@ os.execvp(cmd[0], cmd + sys.argv[1:])
 
 class Guard(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix='luffy-guard-')
+        tmp = tempfile.TemporaryDirectory(prefix='luffy-budget-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / 'targets').mkdir()
@@ -53,29 +53,29 @@ class Guard(unittest.TestCase):
             {'host': '10.9.9.9', 'user': 'me', 'port': 22, 'auth': 'key', 'params': str(params)}))
         self.ssh_config = self.root / 'ssh_config'
         self.ssh_config.write_text(f'Host cluster\n  HostName {HOST}\nHost other *.x\n  HostName 10.1.1.1\n')
-        self.targets = guard.registered_targets(self.root, lookup=lambda host: set(ADDRESSES),
+        self.targets = budget.registered_targets(self.root, lookup=lambda host: set(ADDRESSES),
                                                 ssh_config=self.ssh_config)
         self.clock = 1000.0
-        self.ledger = guard.connect.Ledger(self.root, now=lambda: self.clock)
+        self.ledger = budget.connect.Ledger(self.root, now=lambda: self.clock)
         self.gate = False
-        original = guard.connect.gate_closed
-        guard.connect.gate_closed = lambda alias: self.gate
-        self.addCleanup(setattr, guard.connect, 'gate_closed', original)
+        original = budget.connect.gate_closed
+        budget.connect.gate_closed = lambda alias: self.gate
+        self.addCleanup(setattr, budget.connect, 'gate_closed', original)
         os.environ['LUFFY_ARM_NO_NOTIFY'] = '1'
         self.work = self.root / 'work'
         self.work.mkdir()
 
     def bash(self, command, **extra):
-        return guard.pre({'tool_name': 'Bash', 'cwd': str(self.work),
+        return budget.pre({'tool_name': 'Bash', 'cwd': str(self.work),
                           'tool_input': {'command': command, **extra}}, self.targets, self.ledger)
 
     def write(self, name, content):
-        return guard.pre({'tool_name': 'Write', 'tool_input': {
+        return budget.pre({'tool_name': 'Write', 'tool_input': {
             'file_path': str(self.work / name), 'content': content}}, self.targets, self.ledger)
 
     def post(self, command, output, event='PostToolUse'):
         key = 'error' if event == 'PostToolUseFailure' else 'tool_response'
-        guard.post({'hook_event_name': event, 'tool_name': 'Bash',
+        budget.post({'hook_event_name': event, 'tool_name': 'Bash',
                     'tool_input': {'command': command}, key: output}, self.targets, self.ledger)
 
     def test_every_registered_target_with_its_aliases(self):
@@ -83,8 +83,8 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.targets['remote']['names'], {HOST, 'cluster'} | ADDRESSES)
         self.assertEqual(self.targets['lab']['names'], {'10.9.9.9', 'lab-box', 'lab-box-admin'})
         self.assertEqual(self.targets['lab']['admin'], {'lab-box-admin'})
-        self.assertEqual(guard.direct_lines('ssh lab-box-admin id', self.targets)[0][1], 'lab')
-        self.assertEqual(guard.direct_lines('ssh lab-boxer id', self.targets), [])
+        self.assertEqual(budget.direct_lines('ssh lab-box-admin id', self.targets)[0][1], 'lab')
+        self.assertEqual(budget.direct_lines('ssh lab-boxer id', self.targets), [])
 
     def test_one_off_logins_pass_within_the_budget(self):
         for command in (
@@ -117,11 +117,11 @@ class Guard(unittest.TestCase):
         self.post(command, denied)
         self.assertIn('allowed in', self.bash(command))     # wait for the gap
         self.assertIsNone(self.bash('ssh lab-box id'))      # other targets unaffected
-        self.clock += guard.connect.RETRY_GAP + 1
+        self.clock += budget.connect.RETRY_GAP + 1
         self.assertIsNone(self.bash(command))
         self.post(command, denied)
         self.assertIn('allowed in', self.bash(command))
-        self.clock += guard.connect.RETRY_GAP + 1
+        self.clock += budget.connect.RETRY_GAP + 1
         self.post(command, denied)
         self.assertIn('STOPPED', self.bash(command))
         self.clock += 3600
@@ -149,25 +149,28 @@ class Guard(unittest.TestCase):
         self.gate = False
         self.assertIsNone(self.bash('ssh lab-box-admin id'))
 
-    def test_the_user_owns_the_guard_and_the_count(self):
-        for command in ('luffy guard off', 'python3 ~/x/luffy-arm/scripts/hooks.py remove',
+    def test_the_user_owns_the_hooks_and_the_count(self):
+        for command in ('python3 ~/x/luffy-arm/scripts/hooks.py remove',
                         'luffy connect reset remote', 'python3 scripts/connect.py reset remote',
                         'rm -rf ~/.config/luffy-arm/attempts'):
             with self.subTest(command):
                 self.assertIn('belong to the user', self.bash(command))
         settings = self.root / '.claude/settings.json'
         edit = {'tool_name': 'Edit', 'tool_input': {'file_path': str(settings),
-                'old_string': '{"command": "python3 /a/luffy-arm/scripts/login-guard.py"}', 'new_string': '{}'}}
-        self.assertIsNotNone(guard.pre(edit, self.targets, self.ledger))
+                'old_string': '{"command": "python3 /a/luffy-arm/scripts/login-budget.py"}', 'new_string': '{}'}}
+        self.assertIsNotNone(budget.pre(edit, self.targets, self.ledger))
         edit['tool_input'].update(old_string='"model": "a"', new_string='"model": "b"')
-        self.assertIsNone(guard.pre(edit, self.targets, self.ledger))
-        self.assertIsNone(self.bash('luffy guard status; luffy connect status'))
+        self.assertIsNone(budget.pre(edit, self.targets, self.ledger))
+        self.assertIsNone(self.bash('luffy connect status'))
+        self.assertIsNone(self.bash('git mv scripts/login-budget.py scripts/x.py'))   # a source checkout
+        self.assertIsNotNone(self.bash('rm ~/.agents/skills/luffy-arm/scripts/login-budget.py'))
+        self.assertIsNotNone(self.bash(f'mv {budget.SCRIPTS}/connect.py /tmp/'))
         # Writing a document that names the human's commands is not running them.
         doc = "cat > notes.md <<'EOF'\nAfter fixing it, run `luffy connect reset remote`.\nEOF"
         self.assertIsNone(self.bash(doc))
-        self.assertIsNone(self.bash(f"python3 - <<'PY'\nprint('luffy guard off')\nPY"))
+        self.assertIsNone(self.bash(f"python3 - <<'PY'\nprint('python3 hooks.py remove')\nPY"))
         self.assertIsNotNone(self.bash("cat > notes.md <<'EOF'\nx\nEOF\nluffy connect reset remote"))
-        self.assertIsNotNone(self.bash('cat > n.md <<EOF\n$(luffy guard off)\nEOF'))
+        self.assertIsNotNone(self.bash('cat > n.md <<EOF\n$(python3 hooks.py remove)\nEOF'))
 
     def test_socket_reuse_without_proxycommand_false_is_blocked(self):
         command = (FIXTURES / 'socket-fallback.txt').read_text().strip()
@@ -233,15 +236,15 @@ class Guard(unittest.TestCase):
     def test_edit_and_codex_shapes(self):
         edit = {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.work / 'x.sh'),
                 'old_string': 'true', 'new_string': f'ssh {HOST} squeue'}}
-        self.assertIsNotNone(guard.pre(edit, self.targets, self.ledger))
+        self.assertIsNotNone(budget.pre(edit, self.targets, self.ledger))
         codex = {'tool_name': 'Bash', 'tool_input': {'command': ['bash', '-lc', 'while :; do ssh cluster id; done']}}
-        self.assertIsNotNone(guard.pre(codex, self.targets, self.ledger))
+        self.assertIsNotNone(budget.pre(codex, self.targets, self.ledger))
         patch = {'tool_name': 'apply_patch', 'tool_input': {
             'command': f'*** Begin Patch\n*** Add File: p.sh\n+ssh {HOST} id\n*** End Patch'}}
-        self.assertIsNotNone(guard.pre(patch, self.targets, self.ledger))
+        self.assertIsNotNone(budget.pre(patch, self.targets, self.ledger))
         doc = {'tool_name': 'apply_patch', 'tool_input': {
             'command': f'*** Begin Patch\n*** Add File: notes.md\n+ssh {HOST} id\n*** End Patch'}}
-        self.assertIsNone(guard.pre(doc, self.targets, self.ledger))
+        self.assertIsNone(budget.pre(doc, self.targets, self.ledger))
 
     def test_hook_process_blocks_counts_and_shows_events(self):
         env = dict(os.environ, LUFFY_ARM_STATE_DIR=str(self.root), LUFFY_ARM_NO_NOTIFY='1',
@@ -263,7 +266,7 @@ class Guard(unittest.TestCase):
         self.assertIn('Tell the user', output['hookSpecificOutput']['additionalContext'])
         # A background job's failure appears at the next prompt of every session.
         self.assertEqual(run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2', 'prompt': 'hi'}).stdout, '')
-        guard.connect.Ledger(self.root).failure('lab', 'Permission denied (publickey).', 'connect.py')
+        budget.connect.Ledger(self.root).failure('lab', 'Permission denied (publickey).', 'connect.py')
         prompt = run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2', 'prompt': 'hi'})
         self.assertIn('lab login failed', json.loads(prompt.stdout)['systemMessage'])
         self.assertEqual(run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2'}).stdout, '')
@@ -273,9 +276,9 @@ class Guard(unittest.TestCase):
     def test_no_targets_means_only_socket_and_ownership_checks(self):
         for path in (self.root / 'targets').glob('*.json'):
             path.unlink()
-        targets = guard.registered_targets(self.root, lookup=lambda h: set(), ssh_config=self.ssh_config)
+        targets = budget.registered_targets(self.root, lookup=lambda h: set(), ssh_config=self.ssh_config)
         self.assertEqual(targets, {})
-        self.assertIsNone(guard.pre({'tool_name': 'Bash', 'tool_input': {'command': f'ssh {HOST} id'}}, targets, self.ledger))
+        self.assertIsNone(budget.pre({'tool_name': 'Bash', 'tool_input': {'command': f'ssh {HOST} id'}}, targets, self.ledger))
 
 
 if __name__ == '__main__':

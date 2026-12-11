@@ -104,7 +104,7 @@ for t in "${TARGETS[@]}"; do
   for subskill in "${SUBSKILLS[@]}"; do copy_subskill "$t" "$subskill"; done
 done
 
-# --- 3b. login guard hooks (always registered) ---
+# --- 3b. login-budget hooks (always registered) ---
 # Servers ban sources that keep failing to log in. These hooks (Claude Code + Codex) keep agents
 # inside a small login budget per registered target and show every failure in the conversation.
 # Removing them is a manual, human step (references/user-sessions.md, "Agent conduct").
@@ -114,9 +114,9 @@ if [[ -f "$CORE/scripts/hooks.py" ]]; then
   if GUARD_OUT="$(python3 "$CORE/scripts/hooks.py" install 2>&1)"; then
     GUARD_NOTE="$GUARD_OUT"
   else
-    GUARD_NOTE="⚠ login guard NOT registered: $GUARD_OUT"
+    GUARD_NOTE="⚠ login-budget hooks NOT registered: $GUARD_OUT"
   fi
-  echo "Login guard hook:"; printf '%s\n' "$GUARD_NOTE" | sed 's/^/  /'
+  echo "Login-budget hooks:"; printf '%s\n' "$GUARD_NOTE" | sed 's/^/  /'
 fi
 
 # --- 4. optional: put the `luffy-arm` command on your PATH (human convenience only) ---
@@ -158,7 +158,7 @@ cat <<EOF
        cp "$SRC/scripts/params.example.sh" ~/.config/$SKILL_NAME/params.sh
        \${EDITOR:-nano} ~/.config/$SKILL_NAME/params.sh
   2) Tell your agent, e.g.: "use $SKILL_NAME to set up access to my server"
-     Login budget hooks: \`luffy-arm guard status\`, \`luffy-arm connect status\` (always on)
+     Login budget: \`luffy-arm connect status\` (hooks always on)
      (or follow the walkthrough in $SKILL_NAME/TUTORIAL.md)
 ${CMD_NOTE:+
 Optional human shortcut:

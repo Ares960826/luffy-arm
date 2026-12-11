@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/version-v1.11.1-brightgreen.svg" alt="Version v1.11.1">
+  <img src="https://img.shields.io/badge/version-v1.11.2-brightgreen.svg" alt="Version v1.11.2">
 </p>
 
 **Give a *local* AI coding agent a remote hand.** The agent's brain — its process,
@@ -59,8 +59,8 @@ credentials to a shared box. luffy-arm is that channel, with guardrails.
 in. Agents get two immediate attempts per server, then one per 65 s, and stop after four
 failures; only failures at the server count, and every one is shown in the conversation
 and as a desktop notification. Hooks for Claude Code and Codex (always installed;
-`luffy guard status`, `luffy connect status`) enforce it, route scripts and background
-loops through `luffy connect run`, and keep agents from turning the guard off.
+`luffy connect status`) enforce it, route scripts and background loops through
+`luffy connect run`, and keep agents from removing them.
 
 Optional 📓 **command auditing** (off by default): a server-side `sshd` wrapper logs every
 command the agent runs as `cc` to the root-owned journal — *detect, not prevent*. Turn it

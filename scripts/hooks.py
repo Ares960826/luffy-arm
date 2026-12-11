@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Register, remove or report luffy-arm's login guard in agent hook configs.
+"""Register, remove or report luffy-arm's login-budget hooks in agent hook configs.
 
-usage: hooks.py install|remove|status [--claude FILE] [--codex FILE] [--guard PATH]
+usage: hooks.py install|remove|status [--claude FILE] [--codex FILE] [--script PATH]
 
-The guard is always on: install.sh registers it and only a human removes it (an
-agent running `remove` is blocked by the guard itself). One script serves every
+The hooks are always on: install.sh registers them and only a human removes them
+(an agent running `remove` is blocked by the hook itself). One script serves every
 event: PreToolUse (budget and script checks), PostToolUse(+Failure) (counting)
 and UserPromptSubmit (showing failure/stop events in the conversation).
 
 Defaults: ~/.claude/settings.json when ~/.claude exists, ~/.codex/hooks.json when
-~/.codex exists, and the login-guard.py next to this script. Every other setting
+~/.codex exists, and the login-budget.py next to this script. Every other setting
 and hook is kept. Each changed file is backed up first and replaced atomically.
-Entries are recognised by their command running luffy-arm's scripts/login-guard.py,
+Entries are recognised by their command running luffy-arm's scripts/login-budget.py
+(or login-guard.py, its name before 1.11.2, which install replaces),
 so reinstalling from another path replaces the old entry instead of adding a second.
 """
 import argparse
@@ -24,17 +25,17 @@ import sys
 import tempfile
 import time
 
-MARKER = '/scripts/login-guard.py'
+MARKERS = ('/scripts/login-budget.py', '/scripts/login-guard.py')  # current, before 1.11.2
 AGENTS = {
     'claude': {'dir': '.claude', 'file': 'settings.json', 'events': {
         'PreToolUse': '^(Bash|Write|Edit|MultiEdit)$',
         'PostToolUse': '^Bash$',
         'PostToolUseFailure': '^Bash$',
-        'UserPromptSubmit': None}, 'status': 'luffy login guard'},
+        'UserPromptSubmit': None}, 'status': 'luffy login budget'},
     'codex': {'dir': '.codex', 'file': 'hooks.json', 'events': {
         'PreToolUse': '^(Bash|apply_patch|Edit|Write)$',
         'PostToolUse': '^Bash$',
-        'UserPromptSubmit': None}, 'status': 'luffy-login-guard'},
+        'UserPromptSubmit': None}, 'status': 'luffy-login-budget'},
 }
 
 
@@ -46,13 +47,16 @@ def interpreter():
     return 'python3'
 
 
-def guard_command(guard):
-    return f'{shlex.quote(interpreter())} -B {shlex.quote(str(guard))}'
+def hook_command(script):
+    return f'{shlex.quote(interpreter())} -B {shlex.quote(str(script))}'
+
+
+def is_ours(command):
+    return any(marker in command for marker in MARKERS) and 'luffy' in command
 
 
 def ours(entry):
-    return any(isinstance(h, dict) and MARKER in str(h.get('command', ''))
-               and 'luffy' in str(h.get('command', '')) for h in entry.get('hooks', []))
+    return any(isinstance(h, dict) and is_ours(str(h.get('command', ''))) for h in entry.get('hooks', []))
 
 
 def load(path):
@@ -88,9 +92,9 @@ def event_list(data, event):
     return found if isinstance(found, list) else []
 
 
-def wanted_entry(agent, event, guard):
+def wanted_entry(agent, event, script):
     spec = AGENTS[agent]
-    entry = {'hooks': [{'type': 'command', 'command': guard_command(guard),
+    entry = {'hooks': [{'type': 'command', 'command': hook_command(script),
                         'timeout': 5 if event == 'UserPromptSubmit' else 10,
                         'statusMessage': spec['status']}]}
     if spec['events'][event] is not None:
@@ -98,7 +102,7 @@ def wanted_entry(agent, event, guard):
     return entry
 
 
-def install(path, agent, guard):
+def install(path, agent, script):
     data = load(path)
     hooks = data.setdefault('hooks', {})
     if not isinstance(hooks, dict):
@@ -108,7 +112,7 @@ def install(path, agent, guard):
         entries = hooks.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f'{path}: "hooks.{event}" is not a list')
-        wanted = wanted_entry(agent, event, guard)
+        wanted = wanted_entry(agent, event, script)
         current = [e for e in entries if isinstance(e, dict) and ours(e)]
         if current == [wanted]:
             continue
@@ -145,7 +149,7 @@ def status(path, agent):
     found, missing_events = [], []
     for event in AGENTS[agent]['events']:
         commands = [h['command'] for e in event_list(data, event) if isinstance(e, dict) and ours(e)
-                    for h in e.get('hooks', []) if MARKER in str(h.get('command', ''))]
+                    for h in e.get('hooks', []) if is_ours(str(h.get('command', '')))]
         found += commands
         if not commands:
             missing_events.append(event)
@@ -153,7 +157,9 @@ def status(path, agent):
         return 'OFF'
     missing = [c for c in found if not Path(shlex.split(c)[-1]).is_file()]
     if missing:
-        return 'BROKEN (guard file missing): ' + missing[0]
+        return 'BROKEN (hook script missing): ' + missing[0]
+    if any(MARKERS[0] not in c for c in found):
+        return 'OUTDATED (rerun install.sh): ' + found[0]
     if missing_events:
         return 'PARTIAL (missing ' + ', '.join(missing_events) + '; rerun install.sh): ' + found[0]
     return 'ON: ' + found[0]
@@ -164,8 +170,8 @@ def main(argv=None):
     parser.add_argument('action', choices=['install', 'remove', 'status'])
     parser.add_argument('--claude', type=Path)
     parser.add_argument('--codex', type=Path)
-    parser.add_argument('--guard', type=Path,
-                        default=Path(__file__).resolve().parent / 'login-guard.py')
+    parser.add_argument('--script', type=Path,
+                        default=Path(__file__).resolve().parent / 'login-budget.py')
     args = parser.parse_args(argv)
     home = Path.home()
     files = {}
@@ -178,15 +184,15 @@ def main(argv=None):
     if not files:
         print('No Claude Code or Codex config directory found; nothing to do.')
         return 0
-    guard = args.guard.expanduser().resolve()
-    if args.action == 'install' and not guard.is_file():
-        print(f'login guard not found: {guard}', file=sys.stderr)
+    script = args.script.expanduser().resolve()
+    if args.action == 'install' and not script.is_file():
+        print(f'login-budget hook not found: {script}', file=sys.stderr)
         return 1
     rc = 0
     for agent, path in files.items():
         try:
             if args.action == 'install':
-                result = install(path, agent, guard)
+                result = install(path, agent, script)
             elif args.action == 'remove':
                 result = remove(path)
             else:

@@ -1,7 +1,7 @@
 ---
 name: luffy-arm-fullpower-on
 metadata:
-  version: "1.11.1"
+  version: "1.11.2"
 description: Use when the user explicitly asks to turn on, enable, open, or arm luffy-arm full-power mode, including "turn on full power", "enable full-power", 打开 full power, 开启全功率模式. Check layered host status first and reuse an already-ON dedicated gate; gate state and effective ADMIN_USER access are distinct. The agent never loads the key for them.
 ---
 

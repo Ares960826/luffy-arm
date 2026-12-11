@@ -11,7 +11,7 @@ This hook applies it to every registered target, key or password:
                 `connect.py run` (budgeted per attempt) or `session.py run`
                 (reuses a live session, never logs in). Reusing a luffy socket
                 without ProxyCommand=false is blocked (it falls back to a login).
-                Turning the guard off or clearing the count is left to the user.
+                Removing the hooks or clearing the count is left to the user.
   PostToolUse   a direct command's output is classified: a login that reached the
   (+Failure)    server and failed is counted, a success clears the count.
   UserPromptSubmit and PostToolUse also show every new failure/stop event,
@@ -45,10 +45,11 @@ BACKGROUND = re.compile(r'(?<![&>|])&(?![&>])\s*(?:$|[;)])|\b(?:nohup|setsid|dis
                         r'\bscreen\s+-\w*d|\btmux\s+(?:new|send)', re.M)
 LOOP = re.compile(r'\b(?:while|until|for)\b[^\n]*?(?:;|\n)\s*do\b|\bwatch\s+-|\bwatch\s+\S', re.S)
 PROTECT = re.compile(
-    r'hooks\.py["\']?\s+remove\b|\bluffy(?:-arm)?\s+guard\s+off\b|connect\.py["\']?\s+reset\b|'
+    r'hooks\.py["\']?\s+remove\b|connect\.py["\']?\s+reset\b|'
     r'\bluffy(?:-arm)?\s+connect\s+reset\b|'
     r'(?:\brm|\bmv|\btruncate|>)\s[^\n]*luffy-arm/attempts|'
-    r'(?:\brm|\bmv|sed\s+-i|perl\s+-i|>)\s[^\n]*login-guard')
+    r'(?:\brm|\bmv|sed\s+-i|perl\s+-i|>)\s[^\n]*(?:' + re.escape(str(SCRIPTS)) + r'|skills/luffy-arm/scripts/)')
+HOOK_NAME = re.compile(r'login-(?:budget|guard)\.py')
 QUOTED_HEREDOC = re.compile(r'<<-?\s*([\'"])(\w+)\1[^\n]*\n.*?^\s*\2[ \t]*$', re.S | re.M)
 HOOK_CONFIGS = re.compile(r'(?:^|/)\.(?:claude|codex)/(?:settings(?:\.local)?|hooks)\.json$')
 CODE_SUFFIXES = {'.sh', '.bash', '.zsh', '.ksh', '.py', '.command', '.pl', '.rb',
@@ -285,8 +286,8 @@ def config_edit_reason(file_path, tool_input):
         except OSError:
             removed_text = ''
         added_text = tool_input['content']
-    if removed_text.count('login-guard') > added_text.count('login-guard'):
-        return f'editing {file_path} would remove the luffy-arm login guard'
+    if len(HOOK_NAME.findall(removed_text)) > len(HOOK_NAME.findall(added_text)):
+        return f'editing {file_path} would remove the luffy-arm login-budget hooks'
     return None
 
 
@@ -300,8 +301,8 @@ def pre(data, targets, ledger):
     if command:
         # A quoted heredoc body is data to the shell (often a document being written).
         if PROTECT.search(QUOTED_HEREDOC.sub("<<'DATA'", command)):
-            return ('the login guard and the failed-login count belong to the user; agents do not '
-                    'turn them off or clear them. Ask the user')
+            return ('the login-budget hooks and the failed-login count belong to the user; agents do not '
+                    'remove them or clear them. Ask the user')
         cwd = tool_input.get('workdir') or tool_input.get('cwd') or data.get('cwd') or os.getcwd()
         reason = script_reason(command, cwd, targets)
         if reason:
@@ -333,7 +334,7 @@ def pre(data, targets, ledger):
     if isinstance(file_path, str):
         reason = config_edit_reason(file_path, tool_input)
         if reason:
-            return reason + '; the guard belongs to the user. Ask the user'
+            return reason + '; the hooks belong to the user. Ask the user'
         new_text = [tool_input.get(k) for k in ('content', 'new_string') if isinstance(tool_input.get(k), str)]
         for edit in tool_input.get('edits') or []:
             if isinstance(edit, dict) and isinstance(edit.get('new_string'), str):
@@ -347,8 +348,8 @@ def pre(data, targets, ledger):
         return None
     # A patch tool (Codex apply_patch): check added lines of code files.
     text = '\n'.join(strings(tool_input))
-    if 'login-guard' in '\n'.join(l for l in text.splitlines() if l.startswith('-')) and HOOK_CONFIGS.search(text):
-        return 'this patch would remove the luffy-arm login guard; ask the user'
+    if HOOK_NAME.search('\n'.join(l for l in text.splitlines() if l.startswith('-'))) and HOOK_CONFIGS.search(text):
+        return 'this patch would remove the luffy-arm login-budget hooks; ask the user'
     current, added = None, []
     for line in text.splitlines():
         header = re.match(r'\*\*\* (?:Add|Update) File: (.+)', line)
@@ -418,17 +419,17 @@ def main():
                     'additionalContext': text + '\nTell the user about these luffy-arm login events.'}}))
             return 0
         reason = pre(data, targets, ledger)
-    except Exception as error:  # a broken guard must not take the agent's tools down
-        print(f'luffy-arm login guard error: {error}', file=sys.stderr)
+    except Exception as error:  # a broken hook must not take the agent's tools down
+        print(f'luffy-arm login budget error: {error}', file=sys.stderr)
         return 0
     if not reason:
         return 0
     sys.stderr.write(
-        'BLOCKED by luffy-arm login guard: ' + reason + '.\n'
+        'BLOCKED by luffy-arm login budget: ' + reason + '.\n'
         'Failed logins get the user\'s IP banned or the account locked, so agents keep a small '
         f'budget per server: {connect.IMMEDIATE} immediate attempts, then one every '
         f'{connect.RETRY_GAP} s, STOPPED after {connect.LIMIT} failures; failures and stops are '
-        'shown to the user. Do not rewrite the command to slip past this guard; if it is a false '
+        'shown to the user. Do not rewrite the command to slip past this check; if it is a false '
         'positive, ask the user.\n')
     return 2
 
