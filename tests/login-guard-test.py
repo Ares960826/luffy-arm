@@ -86,6 +86,7 @@ class Guard(unittest.TestCase):
 
     def test_running_an_existing_stale_watcher_is_blocked(self):
         (self.work / 'w.sh').write_text(STALE_WATCHER)
+        (self.work / 'w.sh').chmod(0o755)
         for command in ('bash w.sh prefix', f'nohup bash {self.work}/w.sh &', './w.sh'):
             with self.subTest(command):
                 reason = self.bash(command)
@@ -93,6 +94,22 @@ class Guard(unittest.TestCase):
                 self.assertIn('w.sh', reason)
         (self.work / 'outer.sh').write_text('#!/bin/bash\nbash w.sh\n')
         self.assertIsNotNone(self.bash('bash outer.sh'))
+
+    def test_paths_inside_code_and_docs_are_not_followed(self):
+        rules = self.work / 'rules.md'
+        rules.write_text('No `ssh -S` with a socket path copied from `/tmp/luffy-session-*`.\n')
+        skill = self.work / 'SKILL.md'
+        skill.write_text(f'Read [the rules]({rules}).\n')
+        heredoc = f"python3 - <<'PY'\nfrom pathlib import Path\nprint(Path('{skill}').read_text())\nPY"
+        self.assertIsNone(self.bash(heredoc))
+        self.assertIsNone(self.bash(f'{skill}'))
+        self.assertIsNone(self.bash('bash rules.md'))
+        poll = self.work / 'poll'
+        poll.write_text(STALE_WATCHER)
+        self.assertIsNone(self.bash(f'{poll}'))
+        poll.chmod(0o755)
+        self.assertIsNotNone(self.bash(f'{poll}'))
+        self.assertIsNotNone(self.bash('bash poll'))
 
     def test_session_reuse_and_retries_pass(self):
         (self.work / 'awssh.py').write_text(SAFE_TRANSPORT)

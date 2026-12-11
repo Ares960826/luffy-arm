@@ -33,6 +33,8 @@ CODE_SUFFIXES = {'.sh', '.bash', '.zsh', '.ksh', '.py', '.command', '.pl', '.rb'
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'source', '.'}
 WRAPPERS = {'env', 'nohup', 'time', 'caffeinate', 'nice', 'exec', 'command', 'stdbuf',
             'timeout', 'gtimeout', 'unbuffer', 'setsid'}
+NOT_SCRIPTS = {'.md', '.markdown', '.txt', '.rst', '.json', '.yaml', '.yml', '.toml', '.csv',
+               '.tsv', '.log', '.html', '.xml', '.ini', '.cfg', '.conf'}
 PYTHONS = re.compile(r'^(python[0-9.]*|pypy[0-9.]*)$')
 MAX_SCRIPT = 1_000_000
 
@@ -123,18 +125,22 @@ def executed_scripts(command, cwd):
             continue
         head = os.path.basename(tokens[0])
         candidates = []
+        direct = False
         if head in SHELLS or PYTHONS.match(head):
             if any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) for a in tokens[1:3]):
                 continue  # inline code is part of the command text, already scanned
             candidates = [a for a in tokens[1:] if not a.startswith('-')][:1]
         elif tokens[0].startswith(('./', '/', '~')):
-            candidates = [tokens[0]]
+            candidates, direct = [tokens[0]], True
         for candidate in candidates:
             path = Path(os.path.expanduser(candidate))
             if not path.is_absolute():
                 path = Path(cwd) / path
-            if path.is_file():
-                yield path
+            if path.suffix.lower() in NOT_SCRIPTS or not path.is_file():
+                continue  # documents and data are never executed
+            if direct and not os.access(path, os.X_OK):
+                continue  # a path the shell cannot execute runs nothing
+            yield path
 
 
 def read_script(path):

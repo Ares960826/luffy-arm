@@ -3,6 +3,15 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.10.1] — 2026-12-11
+
+### Fixed
+- `login-guard.py` no longer follows paths that only appear in a command. Documents and
+  data files (`.md`, `.txt`, `.json`, `.yaml`, ...) are never treated as scripts, and a path
+  used as the command is followed only when it is executable. Before, a heredoc that merely
+  named a skill file was blocked because the guard followed the file's links into the
+  rule text that quotes the forbidden pattern.
+
 ## [1.10.0] — 2026-12-10
 
 Agents never start logins to password targets.
