@@ -3,6 +3,13 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.11.1] — 2026-12-11
+
+### Fixed
+- The check that keeps agents from turning off the guard or clearing the count no longer
+  reads the body of a quoted heredoc (`<<'EOF'`). Writing a document that names the
+  human's commands, such as the reset command, was blocked as if it ran them.
+
 ## [1.11.0] — 2026-12-11
 
 A small login budget for agents, in plain sight, on every registered target.

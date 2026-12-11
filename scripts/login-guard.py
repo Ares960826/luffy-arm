@@ -49,6 +49,7 @@ PROTECT = re.compile(
     r'\bluffy(?:-arm)?\s+connect\s+reset\b|'
     r'(?:\brm|\bmv|\btruncate|>)\s[^\n]*luffy-arm/attempts|'
     r'(?:\brm|\bmv|sed\s+-i|perl\s+-i|>)\s[^\n]*login-guard')
+QUOTED_HEREDOC = re.compile(r'<<-?\s*([\'"])(\w+)\1[^\n]*\n.*?^\s*\2[ \t]*$', re.S | re.M)
 HOOK_CONFIGS = re.compile(r'(?:^|/)\.(?:claude|codex)/(?:settings(?:\.local)?|hooks)\.json$')
 CODE_SUFFIXES = {'.sh', '.bash', '.zsh', '.ksh', '.py', '.command', '.pl', '.rb',
                  '.js', '.mjs', '.cjs', '.ts', '.exp', '.fish'}
@@ -297,7 +298,8 @@ def pre(data, targets, ledger):
     if command and (data.get('tool_name') == 'apply_patch' or command.lstrip().startswith('*** Begin Patch')):
         command = None  # a Codex patch: checked below as file content, not run as a command
     if command:
-        if PROTECT.search(command):
+        # A quoted heredoc body is data to the shell (often a document being written).
+        if PROTECT.search(QUOTED_HEREDOC.sub("<<'DATA'", command)):
             return ('the login guard and the failed-login count belong to the user; agents do not '
                     'turn them off or clear them. Ask the user')
         cwd = tool_input.get('workdir') or tool_input.get('cwd') or data.get('cwd') or os.getcwd()

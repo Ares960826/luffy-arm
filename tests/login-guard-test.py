@@ -162,6 +162,12 @@ class Guard(unittest.TestCase):
         edit['tool_input'].update(old_string='"model": "a"', new_string='"model": "b"')
         self.assertIsNone(guard.pre(edit, self.targets, self.ledger))
         self.assertIsNone(self.bash('luffy guard status; luffy connect status'))
+        # Writing a document that names the human's commands is not running them.
+        doc = "cat > notes.md <<'EOF'\nAfter fixing it, run `luffy connect reset remote`.\nEOF"
+        self.assertIsNone(self.bash(doc))
+        self.assertIsNone(self.bash(f"python3 - <<'PY'\nprint('luffy guard off')\nPY"))
+        self.assertIsNotNone(self.bash("cat > notes.md <<'EOF'\nx\nEOF\nluffy connect reset remote"))
+        self.assertIsNotNone(self.bash('cat > n.md <<EOF\n$(luffy guard off)\nEOF'))
 
     def test_socket_reuse_without_proxycommand_false_is_blocked(self):
         command = (FIXTURES / 'socket-fallback.txt').read_text().strip()
