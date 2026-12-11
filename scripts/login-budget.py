@@ -45,8 +45,9 @@ BACKGROUND = re.compile(r'(?<![&>|])&(?![&>])\s*(?:$|[;)])|\b(?:nohup|setsid|dis
                         r'\bscreen\s+-\w*d|\btmux\s+(?:new|send)', re.M)
 LOOP = re.compile(r'\b(?:while|until|for)\b[^\n]*?(?:;|\n)\s*do\b|\bwatch\s+-|\bwatch\s+\S', re.S)
 PROTECT = re.compile(
-    r'hooks\.py["\']?\s+remove\b|connect\.py["\']?\s+reset\b|'
-    r'\bluffy(?:-arm)?\s+connect\s+reset\b|'
+    r'hooks\.py["\']?\s+(?:remove|off)\b|connect\.py["\']?\s+(?:reset|budget\s+off)\b|'
+    r'\bluffy(?:-arm)?\s+connect\s+(?:reset|budget\s+off)\b|'
+    r'(?:\btouch|\btee|\bcp|\bmv|\bln|>)\s[^\n]*login-budget\.off\b|'
     r'(?:\brm|\bmv|\btruncate|>)\s[^\n]*luffy-arm/attempts|'
     r'(?:\brm|\bmv|sed\s+-i|perl\s+-i|>)\s[^\n]*(?:' + re.escape(str(SCRIPTS)) + r'|skills/luffy-arm/scripts/)')
 HOOK_NAME = re.compile(r'login-(?:budget|guard)\.py')
@@ -274,6 +275,8 @@ ENTRY = (f'Scripts, loops and background jobs reach a registered server only thr
 
 
 def config_edit_reason(file_path, tool_input):
+    if Path(file_path).name == 'login-budget.off':
+        return 'only the user turns the login budget off (`luffy connect budget off`)'
     if not HOOK_CONFIGS.search(file_path):
         return None
     removed = [tool_input.get('old_string')] + [e.get('old_string') for e in tool_input.get('edits') or [] if isinstance(e, dict)]
@@ -301,8 +304,8 @@ def pre(data, targets, ledger):
     if command:
         # A quoted heredoc body is data to the shell (often a document being written).
         if PROTECT.search(QUOTED_HEREDOC.sub("<<'DATA'", command)):
-            return ('the login-budget hooks and the failed-login count belong to the user; agents do not '
-                    'remove them or clear them. Ask the user')
+            return ('the login budget and the failed-login count belong to the user; agents do not '
+                    'turn the budget off, remove its hooks or clear the count. Ask the user')
         cwd = tool_input.get('workdir') or tool_input.get('cwd') or data.get('cwd') or os.getcwd()
         reason = script_reason(command, cwd, targets)
         if reason:
@@ -350,6 +353,8 @@ def pre(data, targets, ledger):
     text = '\n'.join(strings(tool_input))
     if HOOK_NAME.search('\n'.join(l for l in text.splitlines() if l.startswith('-'))) and HOOK_CONFIGS.search(text):
         return 'this patch would remove the luffy-arm login-budget hooks; ask the user'
+    if re.search(r'^\*\*\* (?:Add|Update|Delete) File: \S*login-budget\.off\s*$', text, re.M):
+        return 'only the user turns the login budget off (`luffy connect budget off`); ask the user'
     current, added = None, []
     for line in text.splitlines():
         header = re.match(r'\*\*\* (?:Add|Update) File: (.+)', line)

@@ -114,17 +114,20 @@ they keep a **login budget** per target, far inside those thresholds:
 - **Full power OFF is local.** A command for a key target's admin alias while its key is
   not loaded is refused before it connects; a watcher may keep waiting for the user to
   turn full power on.
-- **The user owns the hooks.** Agents do not remove the hooks, clear the count or edit
-  them out of agent configs; the hook blocks those commands.
+- **The user owns the hooks.** Agents keep the hooks on and leave the count to the user:
+  turning the budget off, clearing the count and editing the hooks out of agent configs
+  are the user's commands, and the hook blocks them when an agent runs them.
 
 `scripts/login-budget.py` enforces this as Claude Code and Codex hooks (PreToolUse,
 PostToolUse, Claude's PostToolUseFailure, UserPromptSubmit). It knows each registered
 target by host, resolved addresses, params aliases and `~/.ssh/config` Host entries that
-point to it. `install.sh` always registers it; `luffy connect status` shows each target's count and
-whether the hooks are registered. Codex asks once to trust a new or
-changed hook. To remove the hooks, the human runs
-`python3 <skills>/luffy-arm/scripts/hooks.py remove` in their own terminal. It is a
-safety net, not a boundary: a host name assembled at run time from variables can slip
+point to it. The hooks are on by default: `install.sh` registers them, and
+`luffy connect status` shows each target's count and whether the hooks are registered.
+Codex asks once to trust a new or changed hook. The switch is the human's:
+`luffy connect budget off` removes the hooks and keeps the budget off across reinstalls
+and updates until `luffy connect budget on`. Turning it off is not recommended: an agent
+loop that keeps failing to log in then goes unseen until the server bans the address.
+It is a safety net, not a boundary: a host name assembled at run time from variables can slip
 through, and so can a command another program runs on the agent's behalf.
 
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions

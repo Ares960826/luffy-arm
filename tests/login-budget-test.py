@@ -152,7 +152,10 @@ class Guard(unittest.TestCase):
     def test_the_user_owns_the_hooks_and_the_count(self):
         for command in ('python3 ~/x/luffy-arm/scripts/hooks.py remove',
                         'luffy connect reset remote', 'python3 scripts/connect.py reset remote',
-                        'rm -rf ~/.config/luffy-arm/attempts'):
+                        'rm -rf ~/.config/luffy-arm/attempts', 'luffy connect budget off',
+                        'luffy-arm connect budget off', 'python3 scripts/connect.py budget off',
+                        'python3 ~/x/scripts/hooks.py off', 'touch ~/.config/luffy-arm/login-budget.off',
+                        'echo x > ~/.config/luffy-arm/login-budget.off'):
             with self.subTest(command):
                 self.assertIn('belong to the user', self.bash(command))
         settings = self.root / '.claude/settings.json'
@@ -162,6 +165,12 @@ class Guard(unittest.TestCase):
         edit['tool_input'].update(old_string='"model": "a"', new_string='"model": "b"')
         self.assertIsNone(budget.pre(edit, self.targets, self.ledger))
         self.assertIsNone(self.bash('luffy connect status'))
+        self.assertIsNone(self.bash('luffy connect budget on'))
+        self.assertIsNone(self.bash('luffy connect budget status'))
+        marker = {'tool_name': 'Write', 'tool_input': {'file_path': str(self.root / 'login-budget.off'), 'content': 'x'}}
+        self.assertIn('only the user', budget.pre(marker, self.targets, self.ledger))
+        patch = {'tool_name': 'apply_patch', 'tool_input': {'command': '*** Begin Patch\n*** Add File: /s/login-budget.off\n+x\n*** End Patch'}}
+        self.assertIn('only the user', budget.pre(patch, self.targets, self.ledger))
         self.assertIsNone(self.bash('git mv scripts/login-budget.py scripts/x.py'))   # a source checkout
         self.assertIsNotNone(self.bash('rm ~/.agents/skills/luffy-arm/scripts/login-budget.py'))
         self.assertIsNotNone(self.bash(f'mv {budget.SCRIPTS}/connect.py /tmp/'))

@@ -2,6 +2,7 @@
 """hooks.py registers the login-budget hooks without disturbing other config. Local only."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -28,6 +29,10 @@ class Hooks(unittest.TestCase):
         self.claude.write_text(json.dumps({'model': 'x', 'hooks': {
             'PreToolUse': [OTHER], 'Stop': [OTHER]}}))
         self.codex = self.root / 'hooks.json'
+        old = os.environ.get('LUFFY_ARM_STATE_DIR')
+        os.environ['LUFFY_ARM_STATE_DIR'] = str(self.root / 'state')
+        self.addCleanup(lambda: os.environ.pop('LUFFY_ARM_STATE_DIR') if old is None
+                        else os.environ.__setitem__('LUFFY_ARM_STATE_DIR', old))
 
     def main(self, *args):
         return hooks.main([*args, '--claude', str(self.claude), '--codex', str(self.codex)])
@@ -106,6 +111,20 @@ class Hooks(unittest.TestCase):
         hooks.install(self.claude, 'claude', self.script.resolve())   # also adds the other events
         commands = [h['command'] for e in self.pre(self.claude) for h in e['hooks']]
         self.assertEqual(commands, [hooks.hook_command(self.script.resolve()), 'other-guard'])
+        self.assertTrue(hooks.status(self.claude, 'claude').startswith('ON: '))
+
+    def test_off_is_kept_across_installs_until_on(self):
+        self.main('install', '--script', str(self.script))
+        self.assertEqual(self.main('off'), 0)
+        self.assertEqual(self.pre(self.claude), [OTHER])
+        self.assertIn('you turned the login budget off', hooks.status(self.claude, 'claude'))
+        self.assertEqual(self.main('install', '--script', str(self.script)), 0)   # an update
+        self.assertEqual(self.pre(self.claude), [OTHER])
+        self.assertEqual(self.main('on', '--script', str(self.script)), 0)
+        self.assertFalse(hooks.off_marker().exists())
+        self.assertTrue(hooks.status(self.claude, 'claude').startswith('ON: '))
+        self.main('remove')                                                       # for now only
+        self.main('install', '--script', str(self.script))
         self.assertTrue(hooks.status(self.claude, 'claude').startswith('ON: '))
 
 

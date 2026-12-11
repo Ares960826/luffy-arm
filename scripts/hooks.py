@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Register, remove or report luffy-arm's login-budget hooks in agent hook configs.
 
-usage: hooks.py install|remove|status [--claude FILE] [--codex FILE] [--script PATH]
+usage: hooks.py install|remove|status|on|off [--claude FILE] [--codex FILE] [--script PATH]
 
-The hooks are always on: install.sh registers them and only a human removes them
-(an agent running `remove` is blocked by the hook itself). One script serves every
+The hooks are on by default: install.sh registers them. Only a human turns them
+off (an agent running `off` or `remove` is blocked by the hook itself), and turning
+them off is not recommended: a login loop that fails out of sight gets the user's
+address banned.
+  off      remove the hooks and remember the choice: install.sh (and updates) leave
+           them off until `on`
+  on       forget that choice and register the hooks again
+  remove   remove the hooks for now; the next install.sh or update registers them again
+One script serves every
 event: PreToolUse (budget and script checks), PostToolUse(+Failure) (counting)
 and UserPromptSubmit (showing failure/stop events in the conversation).
 
@@ -25,6 +32,8 @@ import sys
 import tempfile
 import time
 
+OFF_NOTE = ('turning it off is not recommended: an agent loop that keeps failing to log in '
+            'then goes unseen and gets your address banned')
 MARKERS = ('/scripts/login-budget.py', '/scripts/login-guard.py')  # current, before 1.11.2
 AGENTS = {
     'claude': {'dir': '.claude', 'file': 'settings.json', 'events': {
@@ -37,6 +46,19 @@ AGENTS = {
         'PostToolUse': '^Bash$',
         'UserPromptSubmit': None}, 'status': 'luffy-login-budget'},
 }
+
+
+def off_marker():
+    root = Path(os.environ.get('LUFFY_ARM_STATE_DIR', '~/.config/luffy-arm')).expanduser()
+    return root / 'login-budget.off'
+
+
+def turned_off():
+    """When the user turned the hooks off, as 'YYYY-MM-DD HH:MM', else None."""
+    marker = off_marker()
+    if not marker.is_file():
+        return None
+    return time.strftime('%Y-%m-%d %H:%M', time.localtime(marker.stat().st_mtime))
 
 
 def interpreter():
@@ -143,6 +165,16 @@ def remove(path):
 
 
 def status(path, agent):
+    off = turned_off()
+    if off:
+        state = status_of(path, agent)
+        if state.startswith('OFF'):
+            return f'OFF (you turned the login budget off on {off}; `luffy connect budget on` turns it back on)'
+        return state + f' (marked off on {off}; rerun `luffy connect budget off` or `on`)'
+    return status_of(path, agent)
+
+
+def status_of(path, agent):
     if not path.exists():
         return 'OFF (no config file)'
     data = load(path)
@@ -167,7 +199,7 @@ def status(path, agent):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('action', choices=['install', 'remove', 'status'])
+    parser.add_argument('action', choices=['install', 'remove', 'status', 'on', 'off'])
     parser.add_argument('--claude', type=Path)
     parser.add_argument('--codex', type=Path)
     parser.add_argument('--script', type=Path,
@@ -185,23 +217,46 @@ def main(argv=None):
         print('No Claude Code or Codex config directory found; nothing to do.')
         return 0
     script = args.script.expanduser().resolve()
-    if args.action == 'install' and not script.is_file():
+    action = args.action
+    if action == 'install' and turned_off():
+        print(f'Not registered: you turned the login budget off on {turned_off()}. '
+              f'`luffy connect budget on` turns it back on ({OFF_NOTE}).')
+        return 0
+    if action == 'on':
+        if not script.is_file():
+            print(f'login-budget hook not found: {script}', file=sys.stderr)
+            return 1
+        off_marker().unlink(missing_ok=True)
+        action = 'install'
+    elif action == 'off':
+        marker = off_marker()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text('The user turned the luffy-arm login budget off. '
+                          'Run `luffy connect budget on` to turn it back on.\n')
+        action = 'remove'
+    if action == 'install' and not script.is_file():
         print(f'login-budget hook not found: {script}', file=sys.stderr)
         return 1
     rc = 0
     for agent, path in files.items():
         try:
-            if args.action == 'install':
+            if action == 'install':
                 result = install(path, agent, script)
-            elif args.action == 'remove':
+            elif action == 'remove':
                 result = remove(path)
             else:
                 result = status(path, agent)
         except (ValueError, OSError) as error:
             result, rc = f'ERROR: {error}', 1
         print(f'{agent:6} {path}: {result}')
-    if args.action == 'install' and 'codex' in files and rc == 0:
+    if action == 'install' and 'codex' in files and rc == 0:
         print('Codex asks you to trust a new or changed hook once; approve it when prompted.')
+    if args.action == 'off':
+        print(f'The login budget is OFF and stays off across updates; {OFF_NOTE}. '
+              f'`luffy connect budget on` turns it back on.')
+    elif args.action == 'remove' and not turned_off():
+        print('Removed for now; the next install.sh or `luffy update` registers them again '
+              '(`luffy connect budget off` keeps the login budget off).')
     return rc
 
 

@@ -22,6 +22,9 @@ usage:
   connect.py run TARGET -- COMMAND [ARGS...]   run one connection command under the budget
   connect.py status [TARGET]                   show each target's count and the hooks
   connect.py reset TARGET                      human only: clear a STOPPED target
+  connect.py budget on|off|status              human only: switch the login budget (on by
+                                               default; off is not recommended and stays
+                                               off across updates)
 Exit codes of run: the command's own code; 75 = refused locally, retry later
 (nothing was sent); 77 = STOPPED, stop retrying and tell the user.
 """
@@ -313,6 +316,10 @@ def main(argv=None):
             import hooks
             print('Hooks that enforce it:')
             return hooks.main(['status'])
+        if action == 'budget' and len(argv) == 1 and argv[0] in ('on', 'off', 'status'):
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import hooks
+            return hooks.main(argv)
         if action == 'reset' and len(argv) == 1:
             ledger.reset(argv[0])
             ledger.event(argv[0], 'cleared', f'luffy-arm: {argv[0]} failed-login count cleared by the user.', 'reset')

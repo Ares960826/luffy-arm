@@ -3,6 +3,17 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.12.0] — 2026-12-11
+
+### Added
+- A switch for the login budget, on by default: `luffy connect budget off|on`
+  (also `hooks.py off|on`). Off removes its hooks and is remembered, so reinstalls and
+  `luffy update` leave them off until `on`; `luffy connect status` shows when they were
+  turned off. Turning them off is not recommended, and the command and help say so.
+  Agents cannot flip it: the hook blocks `connect budget off`, `hooks.py off` and writes
+  to the `login-budget.off` marker. `hooks.py remove` still removes them only until the
+  next install.
+
 ## [1.11.2] — 2026-12-11
 
 ### Changed

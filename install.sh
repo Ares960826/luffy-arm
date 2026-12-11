@@ -104,10 +104,11 @@ for t in "${TARGETS[@]}"; do
   for subskill in "${SUBSKILLS[@]}"; do copy_subskill "$t" "$subskill"; done
 done
 
-# --- 3b. login-budget hooks (always registered) ---
+# --- 3b. login-budget hooks (registered unless the user turned them off) ---
 # Servers ban sources that keep failing to log in. These hooks (Claude Code + Codex) keep agents
 # inside a small login budget per registered target and show every failure in the conversation.
-# Removing them is a manual, human step (references/user-sessions.md, "Agent conduct").
+# Only the user turns the budget off (`luffy-arm connect budget off`, not recommended); that choice is kept
+# across reinstalls and updates (references/user-sessions.md, "Agent conduct").
 GUARD_NOTE=""
 CORE="${TARGETS[0]}/$SKILL_NAME"
 if [[ -f "$CORE/scripts/hooks.py" ]]; then
@@ -158,7 +159,7 @@ cat <<EOF
        cp "$SRC/scripts/params.example.sh" ~/.config/$SKILL_NAME/params.sh
        \${EDITOR:-nano} ~/.config/$SKILL_NAME/params.sh
   2) Tell your agent, e.g.: "use $SKILL_NAME to set up access to my server"
-     Login budget: \`luffy-arm connect status\` (hooks always on)
+     Login budget: \`luffy-arm connect status\` (on by default)
      (or follow the walkthrough in $SKILL_NAME/TUTORIAL.md)
 ${CMD_NOTE:+
 Optional human shortcut:

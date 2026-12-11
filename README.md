@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/version-v1.11.2-brightgreen.svg" alt="Version v1.11.2">
+  <img src="https://img.shields.io/badge/version-v1.12.0-brightgreen.svg" alt="Version v1.12.0">
 </p>
 
 **Give a *local* AI coding agent a remote hand.** The agent's brain — its process,

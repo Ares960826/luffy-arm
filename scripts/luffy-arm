@@ -58,7 +58,7 @@ usage: luffy-arm <command> [args]
     fullpower-off          verified OFF shortcut
     verify-fullpower       full-power self-check
 
-  agent login budget (hooks for Claude Code and Codex; always on):
+  agent login budget (hooks for Claude Code and Codex; on by default):
     connect run TARGET -- CMD
                            run one ssh/scp/rsync command under the login budget
                            (2 immediate attempts, then 1 per 65 s, STOPPED after 4)
@@ -66,6 +66,9 @@ usage: luffy-arm <command> [args]
                            failed-login count of each target, and whether the
                            hooks that enforce the budget are registered
     connect reset TARGET   clear a STOPPED target after you fixed the cause
+    connect budget on|off  switch the login budget; off is NOT recommended (a failing
+                           agent login loop then goes unseen and gets your address
+                           banned) and stays off across updates until you turn it on
 
   session utilities (lifecycle commands require Python 3.9+):
     session run TARGET 'command'  reuse only that session; never reauthenticate
