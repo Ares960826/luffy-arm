@@ -3,6 +3,34 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.11.0] — 2026-12-11
+
+A small login budget for agents, in plain sight, on every registered target.
+
+### Changed
+- The login guard covers every registered target, key or password, and knows each by
+  host, resolved addresses, params aliases and `~/.ssh/config` Host entries.
+- Agents may try to log in, inside a budget per target: two immediate attempts, then one
+  per 65 s, STOPPED after four failures until the user reopens the target or runs
+  `luffy connect reset TARGET`. Only failures at the server count (authentication refused,
+  host key rejected, handshake closed); network failures, refused connections, a dead
+  session and full power OFF do not. A success clears the count.
+- Scripts, loops and background jobs connect through `luffy connect run TARGET -- CMD`
+  (`scripts/connect.py`), which keeps the count per attempt (exit 75: wait, nothing sent;
+  exit 77: STOPPED) or through `session.py run`. One-off commands may log in directly;
+  the hook checks the budget before and counts the outcome after.
+- A key target's admin alias is refused locally while its key is not loaded.
+- The guard is always on: `install.sh` registers it unconditionally, `luffy guard on|off`
+  and `LUFFY_ARM_NO_GUARD` are gone, and the hook blocks agents from removing it, editing
+  it out of agent configs or clearing the count. The human removes it with
+  `scripts/hooks.py remove` in their own terminal.
+
+### Added
+- Every counted failure and every stop is shown in the conversation (PostToolUse,
+  PostToolUseFailure and UserPromptSubmit hooks, for the user and the agent) and as a
+  desktop notification, so a background loop cannot fail out of sight.
+- `luffy connect status [TARGET]` shows each target's count.
+
 ## [1.10.1] — 2026-12-11
 
 ### Fixed

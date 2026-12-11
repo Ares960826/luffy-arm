@@ -58,9 +58,14 @@ usage: luffy-arm <command> [args]
     fullpower-off          verified OFF shortcut
     verify-fullpower       full-power self-check
 
-  agent login guard (PreToolUse hook for Claude Code and Codex; on by default):
-    guard status|on|off    report, register or remove the hook that stops agents
-                           from logging in to password targets themselves
+  agent login budget (hooks for Claude Code and Codex; always on):
+    guard status           report the hook registered by install.sh
+    connect run TARGET -- CMD
+                           run one ssh/scp/rsync command under the login budget
+                           (2 immediate attempts, then 1 per 65 s, STOPPED after 4)
+    connect status [TARGET]
+                           failed-login count of each target
+    connect reset TARGET   clear a STOPPED target after you fixed the cause
 
   session utilities (lifecycle commands require Python 3.9+):
     session run TARGET 'command'  reuse only that session; never reauthenticate
@@ -82,11 +87,10 @@ case "$cmd" in
   session)              exec python3 "$SCRIPTS/session.py" "$@" ;;
   guard)
     case "${1:-status}" in
-      on)     exec python3 "$SCRIPTS/hooks.py" install ;;
-      off)    exec python3 "$SCRIPTS/hooks.py" remove ;;
       status) exec python3 "$SCRIPTS/hooks.py" status ;;
-      *) echo "usage: luffy-arm guard status|on|off" >&2; exit 2 ;;
+      *) echo "usage: luffy-arm guard status (the guard is always on; see references/user-sessions.md to remove it by hand)" >&2; exit 2 ;;
     esac ;;
+  connect)              exec python3 "$SCRIPTS/connect.py" "$@" ;;
   keygen)               run keygen.sh "$@" ;;
   ssh-config)           run ssh-config.sh "$@" ;;
   setup)                run gen-server-setup.sh "$@" ;;

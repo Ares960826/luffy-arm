@@ -46,6 +46,12 @@ class Hooks(unittest.TestCase):
         self.assertEqual(pre[0]['matcher'], '^(Bash|Write|Edit|MultiEdit)$')
         self.assertTrue(pre[0]['hooks'][0]['command'].endswith(str(self.guard.resolve())))
         self.assertEqual(self.pre(self.codex)[0]['matcher'], '^(Bash|apply_patch|Edit|Write)$')
+        events = json.loads(self.claude.read_text())['hooks']
+        self.assertEqual(events['PostToolUse'][0]['matcher'], '^Bash$')
+        self.assertEqual(events['PostToolUseFailure'][0]['matcher'], '^Bash$')
+        self.assertNotIn('matcher', events['UserPromptSubmit'][0])
+        self.assertEqual(set(json.loads(self.codex.read_text())['hooks']),
+                         {'PreToolUse', 'PostToolUse', 'UserPromptSubmit'})
         backups = list(self.root.glob('settings.json.bak-luffy-arm-*'))
         self.assertEqual(len(backups), 1)
         before = self.claude.read_bytes()
@@ -58,19 +64,27 @@ class Hooks(unittest.TestCase):
         moved.parent.mkdir(parents=True)
         moved.write_text('#')
         self.assertEqual(hooks.install(self.claude, 'claude', moved), 'updated')
-        commands = [h['command'] for e in self.pre(self.claude) for h in e['hooks']]
-        self.assertEqual(sum('login-guard.py' in c for c in commands), 1)
+        for event in ('PreToolUse', 'PostToolUse', 'UserPromptSubmit'):
+            entries = json.loads(self.claude.read_text())['hooks'][event]
+            commands = [h['command'] for e in entries for h in e['hooks']]
+            self.assertEqual(sum('login-guard.py' in c for c in commands), 1)
         self.assertTrue(any(c.endswith(str(moved)) for c in commands))
 
     def test_status_and_remove(self):
-        self.assertEqual(hooks.status(self.claude), 'OFF')
+        self.assertEqual(hooks.status(self.claude, 'claude'), 'OFF')
         self.main('install', '--guard', str(self.guard))
-        self.assertTrue(hooks.status(self.claude).startswith('ON: '))
+        self.assertTrue(hooks.status(self.claude, 'claude').startswith('ON: '))
+        data = json.loads(self.claude.read_text())
+        del data['hooks']['UserPromptSubmit']
+        self.claude.write_text(json.dumps(data))
+        self.assertIn('PARTIAL', hooks.status(self.claude, 'claude'))
+        self.main('install', '--guard', str(self.guard))
         self.guard.unlink()
-        self.assertTrue(hooks.status(self.claude).startswith('BROKEN'))
+        self.assertTrue(hooks.status(self.claude, 'claude').startswith('BROKEN'))
         self.assertEqual(self.main('remove'), 0)
         self.assertEqual(self.pre(self.claude), [OTHER])
         self.assertEqual(self.pre(self.codex), [])
+        self.assertEqual(json.loads(self.claude.read_text())['hooks']['UserPromptSubmit'], [])
         self.assertEqual(hooks.remove(self.claude), 'absent')
 
     def test_invalid_config_is_left_untouched(self):

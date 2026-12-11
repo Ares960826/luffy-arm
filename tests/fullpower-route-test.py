@@ -19,7 +19,7 @@ class Routing(unittest.TestCase):
         self.scripts.mkdir()
         source = Path(__file__).parents[1] / 'scripts'
         shutil.copy2(source.parent / 'VERSION', self.root / 'VERSION')
-        for name in ('luffy-arm', 'fullpower-route.sh', 'power.py', 'targets.py', 'lifecycle.py'):
+        for name in ('luffy-arm', 'fullpower-route.sh', 'power.py', 'targets.py', 'lifecycle.py', 'connect.py'):
             shutil.copy2(source / name, self.scripts / name)
         (self.scripts / 'fullpower.sh').write_text(
             '#!/bin/bash\nprintf "key|%s\\n" "$LUFFY_ARM_PARAMS"\nprintf "%s\\n" "$@"\n')

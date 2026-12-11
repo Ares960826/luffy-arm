@@ -3,6 +3,11 @@
 
 usage: hooks.py install|remove|status [--claude FILE] [--codex FILE] [--guard PATH]
 
+The guard is always on: install.sh registers it and only a human removes it (an
+agent running `remove` is blocked by the guard itself). One script serves every
+event: PreToolUse (budget and script checks), PostToolUse(+Failure) (counting)
+and UserPromptSubmit (showing failure/stop events in the conversation).
+
 Defaults: ~/.claude/settings.json when ~/.claude exists, ~/.codex/hooks.json when
 ~/.codex exists, and the login-guard.py next to this script. Every other setting
 and hook is kept. Each changed file is backed up first and replaced atomically.
@@ -21,10 +26,15 @@ import time
 
 MARKER = '/scripts/login-guard.py'
 AGENTS = {
-    'claude': {'dir': '.claude', 'file': 'settings.json',
-               'matcher': '^(Bash|Write|Edit|MultiEdit)$', 'status': 'luffy login guard'},
-    'codex': {'dir': '.codex', 'file': 'hooks.json',
-              'matcher': '^(Bash|apply_patch|Edit|Write)$', 'status': 'luffy-login-guard'},
+    'claude': {'dir': '.claude', 'file': 'settings.json', 'events': {
+        'PreToolUse': '^(Bash|Write|Edit|MultiEdit)$',
+        'PostToolUse': '^Bash$',
+        'PostToolUseFailure': '^Bash$',
+        'UserPromptSubmit': None}, 'status': 'luffy login guard'},
+    'codex': {'dir': '.codex', 'file': 'hooks.json', 'events': {
+        'PreToolUse': '^(Bash|apply_patch|Edit|Write)$',
+        'PostToolUse': '^Bash$',
+        'UserPromptSubmit': None}, 'status': 'luffy-login-guard'},
 }
 
 
@@ -72,10 +82,20 @@ def save(path, data):
             os.unlink(tmp)
 
 
-def entries(data):
+def event_list(data, event):
     hooks = data.get('hooks', {})
-    pre = hooks.get('PreToolUse', []) if isinstance(hooks, dict) else []
-    return pre if isinstance(pre, list) else []
+    found = hooks.get(event, []) if isinstance(hooks, dict) else []
+    return found if isinstance(found, list) else []
+
+
+def wanted_entry(agent, event, guard):
+    spec = AGENTS[agent]
+    entry = {'hooks': [{'type': 'command', 'command': guard_command(guard),
+                        'timeout': 5 if event == 'UserPromptSubmit' else 10,
+                        'statusMessage': spec['status']}]}
+    if spec['events'][event] is not None:
+        entry = {'matcher': spec['events'][event], **entry}
+    return entry
 
 
 def install(path, agent, guard):
@@ -83,43 +103,60 @@ def install(path, agent, guard):
     hooks = data.setdefault('hooks', {})
     if not isinstance(hooks, dict):
         raise ValueError(f'{path}: "hooks" is not an object')
-    pre = hooks.setdefault('PreToolUse', [])
-    if not isinstance(pre, list):
-        raise ValueError(f'{path}: "hooks.PreToolUse" is not a list')
-    spec = AGENTS[agent]
-    wanted = {'matcher': spec['matcher'], 'hooks': [{
-        'type': 'command', 'command': guard_command(guard), 'timeout': 10,
-        'statusMessage': spec['status']}]}
-    current = [e for e in pre if isinstance(e, dict) and ours(e)]
-    if current == [wanted]:
+    changed = fresh = False
+    for event in AGENTS[agent]['events']:
+        entries = hooks.setdefault(event, [])
+        if not isinstance(entries, list):
+            raise ValueError(f'{path}: "hooks.{event}" is not a list')
+        wanted = wanted_entry(agent, event, guard)
+        current = [e for e in entries if isinstance(e, dict) and ours(e)]
+        if current == [wanted]:
+            continue
+        fresh = fresh or not current
+        hooks[event] = [wanted] + [e for e in entries if not (isinstance(e, dict) and ours(e))]
+        changed = True
+    if not changed:
         return 'unchanged'
-    hooks['PreToolUse'] = [wanted] + [e for e in pre if not (isinstance(e, dict) and ours(e))]
     save(path, data)
-    return 'installed' if not current else 'updated'
+    return 'installed' if fresh else 'updated'
 
 
 def remove(path):
     if not path.exists():
         return 'absent'
     data = load(path)
-    pre = entries(data)
-    kept = [e for e in pre if not (isinstance(e, dict) and ours(e))]
-    if len(kept) == len(pre):
+    changed = False
+    for event in list(data.get('hooks', {}) if isinstance(data.get('hooks'), dict) else []):
+        entries = event_list(data, event)
+        kept = [e for e in entries if not (isinstance(e, dict) and ours(e))]
+        if len(kept) != len(entries):
+            data['hooks'][event] = kept
+            changed = True
+    if not changed:
         return 'absent'
-    data['hooks']['PreToolUse'] = kept
     save(path, data)
     return 'removed'
 
 
-def status(path):
+def status(path, agent):
     if not path.exists():
         return 'OFF (no config file)'
-    found = [h['command'] for e in entries(load(path)) if isinstance(e, dict) and ours(e)
-             for h in e.get('hooks', []) if MARKER in str(h.get('command', ''))]
+    data = load(path)
+    found, missing_events = [], []
+    for event in AGENTS[agent]['events']:
+        commands = [h['command'] for e in event_list(data, event) if isinstance(e, dict) and ours(e)
+                    for h in e.get('hooks', []) if MARKER in str(h.get('command', ''))]
+        found += commands
+        if not commands:
+            missing_events.append(event)
     if not found:
         return 'OFF'
     missing = [c for c in found if not Path(shlex.split(c)[-1]).is_file()]
-    return 'BROKEN (guard file missing): ' + missing[0] if missing else 'ON: ' + found[0]
+    if missing:
+        return 'BROKEN (guard file missing): ' + missing[0]
+    if missing_events:
+        return 'PARTIAL (missing ' + ', '.join(missing_events) + '; rerun install.sh): ' + found[0]
+    return 'ON: ' + found[0]
 
 
 def main(argv=None):
@@ -153,7 +190,7 @@ def main(argv=None):
             elif args.action == 'remove':
                 result = remove(path)
             else:
-                result = status(path)
+                result = status(path, agent)
         except (ValueError, OSError) as error:
             result, rc = f'ERROR: {error}', 1
         print(f'{agent:6} {path}: {result}')

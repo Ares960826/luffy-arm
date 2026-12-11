@@ -490,7 +490,11 @@ def main():
         with lifecycle_lock(state_root(), 'lifecycle.lock', shared=True):
             session = Session(args.target)
             if args.operation == 'on':
-                return session.on(args.password, args.duration)
+                result = session.on(args.password, args.duration)
+                if result == 0:
+                    import connect
+                    connect.Ledger(state_root()).success(args.target, 'user ON')
+                return result
             if args.operation == 'run':
                 # Long remote commands must not prevent OFF.
                 pass

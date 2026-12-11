@@ -10,8 +10,16 @@ import targets
 
 
 def execute(operation, target, seconds=None, password=False, root=None):
-    from session import Session
     root = root or state_root()
+    result = _execute(operation, target, seconds, password, root)
+    if operation == 'on' and result == 0:
+        import connect
+        connect.Ledger(root).success(target, 'user ON')  # the user reopened it: clear the count
+    return result
+
+
+def _execute(operation, target, seconds, password, root):
+    from session import Session
     with lock(root, 'lifecycle.lock', shared=True):
         profile = targets.load(target, root)
         print(f"Target: {target} | {profile['name']} | {profile['auth']}", flush=True)

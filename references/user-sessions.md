@@ -81,40 +81,51 @@ Host execution is still needed when the agent's sandbox blocks the control socke
 
 ### Agent conduct
 
-The agent holds no password, so any login it starts can only fail, and failed logins
-add up: servers commonly ban the source IP after a few (fail2ban), and some lock the
-account itself. A ban hits the human and every agent sharing that IP, and can cut the
-live session too. The rules below keep every agent action on the session the human opened.
+This section applies to every registered target, key or password. Servers defend
+against brute force by banning a source that keeps failing to log in (fail2ban: often
+3-5 failures within 1-10 minutes), and some lock the account. A ban hits the human and
+every agent sharing that IP, and can cut a live session. Agents never brute-force, so
+they keep a **login budget** per target, far inside those thresholds:
 
-- **One path.** Every command, foreground or background, goes through
-  `session.py run TARGET '...'`. It reuses the live session and can never open a new
-  login. Pull data the same way (`session.py run TARGET 'tar cf - DIR' > local.tar`).
-  A tool that needs its own SSH command (rsync `-e`, scp) uses a wrapper that reuses the
-  session with `-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`, so a dead
-  session fails locally. Hard guardrail: no plain `ssh`/`scp`/`rsync`/`sftp` to the target
-  host, no `ssh -S` with a socket path copied from `/tmp/luffy-session-*` (paths change at
-  every ON, and plain `ssh -S` silently falls back to a fresh login when the socket is gone),
-  and no `BatchMode` "test logins".
-- **Retry through the session.** A watcher may keep polling and retrying, always with
-  `session.py run`: while the session is OFF / NOT VERIFIED that call fails locally without
-  touching the server, and it succeeds again once the user reopens the session. On the
-  first OFF the agent tells the user the session is down; the loop then waits for the
-  session, never for the server.
-- **Diagnose locally.** When the session is OFF or the host refuses connections, read
-  local evidence (session status, sleep log, processes, this conversation) and tell the
-  user. Port probes and test logins are not diagnosis tools for these targets; any single
-  probe needs the user's go-ahead.
-- **The human logs in.** Only the user runs ON, once, after any ban has had time to expire.
-  Before asking, check that no local process of this user still loops against the host.
+- **Budget.** Attempts 1 and 2 may follow each other at once (a mistyped credential
+  gets one retry). After two failures something is wrong with authentication: attempts
+  3 and 4 each wait at least 65 s after the previous failure. After the 4th failure the
+  target is **STOPPED** and every attempt is refused locally until the user acts. Any
+  60 s window holds at most 2 failures, 10 minutes at most 4.
+- **What counts.** Only attempts that reach the server and fail there: authentication
+  refused, host key rejected, connection closed during the handshake. A network failure,
+  a refused connection, a dead session or full power OFF fails before any login and costs
+  nothing; waiting through those is fine. A successful login clears the count, and so
+  does the user reopening the target (`luffy fullpower on`) or running
+  `luffy connect reset TARGET` after fixing the cause.
+- **Visible.** Every counted failure and every stop is shown in the conversation (user
+  and agent, at the next tool call or prompt) and as a desktop notification. On a
+  failure or STOPPED message the agent tells the user what failed.
+- **One-off commands** may log in directly (`ssh ALIAS 'cmd'`); the hook checks the
+  budget before and counts the outcome after.
+- **Scripts, loops and background jobs** go through an entry that keeps the count per
+  attempt: `connect.py run TARGET -- <ssh/scp/rsync command>` (exit 75: refused locally,
+  nothing sent, retry later; exit 77: STOPPED, end the loop and tell the user), or
+  `session.py run TARGET '...'` for a live password session, which never logs in.
+  A tool that needs its own ssh options on a password session reuses it with
+  `-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`; plain `ssh -S` with a
+  copied `/tmp/luffy-session-*` path silently falls back to a fresh login once the socket
+  is gone, so the hook blocks it.
+- **Full power OFF is local.** A command for a key target's admin alias while its key is
+  not loaded is refused before it connects; a watcher may keep waiting for the user to
+  turn full power on.
+- **The user owns the guard.** Agents do not remove the hooks, clear the count or edit
+  them out of agent configs; the hook blocks those commands.
 
-`scripts/login-guard.py` enforces this as a PreToolUse hook for Claude Code and Codex.
-It reads the registered password targets (host and resolved addresses) and blocks any
-agent command, executed script, or written code file that runs a network client
-(`ssh`, `scp`, `sftp`, `rsync`, `nc`, `ssh-keyscan`, ...) against them, or reuses a luffy
-socket, without `ProxyCommand=false`. `session.py` calls and `ssh -G` pass. `install.sh`
-registers it by default (`LUFFY_ARM_NO_GUARD=1` skips); the human checks or changes it with
-`luffy guard status|on|off`. Codex asks once to trust a new hook. It is a guardrail, not a
-boundary: a host name assembled at run time from variables can slip through.
+`scripts/login-guard.py` enforces this as Claude Code and Codex hooks (PreToolUse,
+PostToolUse, Claude's PostToolUseFailure, UserPromptSubmit). It knows each registered
+target by host, resolved addresses, params aliases and `~/.ssh/config` Host entries that
+point to it. `install.sh` always registers it; `luffy guard status` reports it, and
+`luffy connect status` shows each target's count. Codex asks once to trust a new or
+changed hook. To remove the hooks, the human runs
+`python3 <skills>/luffy-arm/scripts/hooks.py remove` in their own terminal. It is a
+guardrail, not a boundary: a host name assembled at run time from variables can slip
+through, and so can a command another program runs on the agent's behalf.
 
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions
 and credentials are not modified. Closure may interrupt foreground commands/transfers

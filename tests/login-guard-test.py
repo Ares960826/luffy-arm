@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""login-guard.py: agents never start a login to a password target. Local only."""
+"""login-guard.py: agents keep a small, visible login budget per target. Local only."""
 import importlib.util
 import json
 import os
@@ -11,6 +11,8 @@ import unittest
 
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).parents[1] / 'scripts/login-guard.py'
+# Example bad commands are data, kept out of this file so running it is not a login script.
+FIXTURES = Path(__file__).parent / 'fixtures'
 spec = importlib.util.spec_from_file_location('login_guard', SCRIPT)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
@@ -45,38 +47,127 @@ class Guard(unittest.TestCase):
         (self.root / 'targets').mkdir()
         (self.root / 'targets/remote.json').write_text(json.dumps(
             {'host': HOST, 'user': 'me', 'port': 22, 'auth': 'password'}))
+        params = self.root / 'params.sh'
+        params.write_text('export SERVER=10.9.9.9\nexport HOST_ALIAS=lab-box\nexport ADMIN_ALIAS="lab-box-admin"\n')
         (self.root / 'targets/lab.json').write_text(json.dumps(
-            {'host': '10.9.9.9', 'user': 'me', 'port': 22, 'auth': 'key'}))
-        self.targets = guard.guarded_targets(self.root, lookup=lambda host: set(ADDRESSES))
+            {'host': '10.9.9.9', 'user': 'me', 'port': 22, 'auth': 'key', 'params': str(params)}))
+        self.ssh_config = self.root / 'ssh_config'
+        self.ssh_config.write_text(f'Host cluster\n  HostName {HOST}\nHost other *.x\n  HostName 10.1.1.1\n')
+        self.targets = guard.registered_targets(self.root, lookup=lambda host: set(ADDRESSES),
+                                                ssh_config=self.ssh_config)
+        self.clock = 1000.0
+        self.ledger = guard.connect.Ledger(self.root, now=lambda: self.clock)
+        self.gate = False
+        original = guard.connect.gate_closed
+        guard.connect.gate_closed = lambda alias: self.gate
+        self.addCleanup(setattr, guard.connect, 'gate_closed', original)
+        os.environ['LUFFY_ARM_NO_NOTIFY'] = '1'
         self.work = self.root / 'work'
         self.work.mkdir()
 
-    def bash(self, command):
-        return guard.check({'tool_name': 'Bash', 'cwd': str(self.work),
-                            'tool_input': {'command': command}}, self.targets)
+    def bash(self, command, **extra):
+        return guard.pre({'tool_name': 'Bash', 'cwd': str(self.work),
+                          'tool_input': {'command': command, **extra}}, self.targets, self.ledger)
 
     def write(self, name, content):
-        return guard.check({'tool_name': 'Write', 'tool_input': {
-            'file_path': str(self.work / name), 'content': content}}, self.targets)
+        return guard.pre({'tool_name': 'Write', 'tool_input': {
+            'file_path': str(self.work / name), 'content': content}}, self.targets, self.ledger)
 
-    def test_only_password_targets_are_guarded(self):
-        self.assertEqual(set(self.targets), {'remote'})
-        self.assertEqual(self.targets['remote'], {HOST} | ADDRESSES)
-        self.assertIsNone(self.bash("ssh -o BatchMode=yes 10.9.9.9 'ls'"))
+    def post(self, command, output, event='PostToolUse'):
+        key = 'error' if event == 'PostToolUseFailure' else 'tool_response'
+        guard.post({'hook_event_name': event, 'tool_name': 'Bash',
+                    'tool_input': {'command': command}, key: output}, self.targets, self.ledger)
 
-    def test_direct_logins_and_probes_are_blocked(self):
+    def test_every_registered_target_with_its_aliases(self):
+        self.assertEqual(set(self.targets), {'remote', 'lab'})
+        self.assertEqual(self.targets['remote']['names'], {HOST, 'cluster'} | ADDRESSES)
+        self.assertEqual(self.targets['lab']['names'], {'10.9.9.9', 'lab-box', 'lab-box-admin'})
+        self.assertEqual(self.targets['lab']['admin'], {'lab-box-admin'})
+        self.assertEqual(guard.direct_lines('ssh lab-box-admin id', self.targets)[0][1], 'lab')
+        self.assertEqual(guard.direct_lines('ssh lab-boxer id', self.targets), [])
+
+    def test_one_off_logins_pass_within_the_budget(self):
         for command in (
                 f'ssh -o BatchMode=yes -o ConnectTimeout=10 me@{HOST} true',
-                f'ssh -v -F /dev/null -l me -o BatchMode=yes {HOST} true 2>&1 | grep Connecting',
                 f'timeout 45 ssh {HOST.upper()} hostname',
                 f'rsync -avz me@{HOST}:~/data/ ./data/',
-                f'scp ./x.tar me@{HOST}:',
-                'for ip in 21 22; do nc -z -G 6 192.0.2.$ip 22; done; nc -z -G 6 192.0.2.21 22',
-                f'ssh-keyscan {HOST}',
-                f"ssh lab-admin 'rsync -a /data/x me@{HOST}:x/'",
-                'ssh -S /tmp/luffy-session-abcd/control -o ControlMaster=no "$H" squeue'):
+                'ssh cluster squeue', "ssh lab-box 'ls /data'", 'scp x.tar 10.9.9.9:',
+                f'ssh-keyscan {HOST}'):
             with self.subTest(command):
-                self.assertIsNotNone(self.bash(command))
+                self.assertIsNone(self.bash(command))
+
+    def test_loops_and_background_jobs_need_the_entry(self):
+        for command, extra in (
+                ('for i in 1 2; do nc -z -G 6 192.0.2.21 22; done', {}),
+                ('while true; do ssh cluster squeue; sleep 60; done', {}),
+                ('watch -n 30 ssh lab-box nvidia-smi', {}),
+                ('nohup ssh cluster "tail -f log" > out 2>&1 &', {}),
+                ('ssh cluster "tail -f log" > out 2>&1 &', {}),
+                ('ssh lab-box nvidia-smi', {'run_in_background': True})):
+            with self.subTest(command):
+                reason = self.bash(command, **extra)
+                self.assertIsNotNone(reason)
+                self.assertIn('connect.py run', reason)
+
+    def test_budget_two_immediate_then_one_per_gap_then_stopped(self):
+        command = 'ssh cluster squeue'
+        denied = 'Permission denied (publickey,password).'
+        self.post(command, denied)
+        self.assertIsNone(self.bash(command))               # immediate retry
+        self.post(command, denied)
+        self.assertIn('allowed in', self.bash(command))     # wait for the gap
+        self.assertIsNone(self.bash('ssh lab-box id'))      # other targets unaffected
+        self.clock += guard.connect.RETRY_GAP + 1
+        self.assertIsNone(self.bash(command))
+        self.post(command, denied)
+        self.assertIn('allowed in', self.bash(command))
+        self.clock += guard.connect.RETRY_GAP + 1
+        self.post(command, denied)
+        self.assertIn('STOPPED', self.bash(command))
+        self.clock += 3600
+        self.assertIn('STOPPED', self.bash(command))        # only the user clears it
+        self.ledger.success('remote', 'user ON')
+        self.assertIsNone(self.bash(command))
+
+    def test_only_failures_at_the_server_count(self):
+        self.post('ssh cluster id', 'ssh: connect to host cluster port 22: Connection refused')
+        self.post('ssh cluster id', 'ssh: Could not resolve hostname cluster')
+        self.assertEqual(self.ledger.check('remote')[2], 0)
+        self.post('ssh cluster id', 'Exit code 255\n', event='PostToolUseFailure')
+        self.assertEqual(self.ledger.check('remote')[2], 1)
+        self.post('ssh cluster id', 'Exit code 1\nNo such file', event='PostToolUseFailure')
+        self.assertEqual(self.ledger.check('remote')[2], 1)
+        self.post('ssh cluster id', 'uid=1(me)')
+        self.assertEqual(self.ledger.check('remote')[2], 0)
+        self.post('echo hi', 'Permission denied (publickey).')
+        self.assertEqual(self.ledger.check('remote')[2], 0)
+
+    def test_full_power_off_is_refused_locally(self):
+        self.gate = True
+        self.assertIn('full power is OFF', self.bash('ssh lab-box-admin id'))
+        self.assertIsNone(self.bash('ssh lab-box id'))
+        self.gate = False
+        self.assertIsNone(self.bash('ssh lab-box-admin id'))
+
+    def test_the_user_owns_the_guard_and_the_count(self):
+        for command in ('luffy guard off', 'python3 ~/x/luffy-arm/scripts/hooks.py remove',
+                        'luffy connect reset remote', 'python3 scripts/connect.py reset remote',
+                        'rm -rf ~/.config/luffy-arm/attempts'):
+            with self.subTest(command):
+                self.assertIn('belong to the user', self.bash(command))
+        settings = self.root / '.claude/settings.json'
+        edit = {'tool_name': 'Edit', 'tool_input': {'file_path': str(settings),
+                'old_string': '{"command": "python3 /a/luffy-arm/scripts/login-guard.py"}', 'new_string': '{}'}}
+        self.assertIsNotNone(guard.pre(edit, self.targets, self.ledger))
+        edit['tool_input'].update(old_string='"model": "a"', new_string='"model": "b"')
+        self.assertIsNone(guard.pre(edit, self.targets, self.ledger))
+        self.assertIsNone(self.bash('luffy guard status; luffy connect status'))
+
+    def test_socket_reuse_without_proxycommand_false_is_blocked(self):
+        command = (FIXTURES / 'socket-fallback.txt').read_text().strip()
+        reason = self.bash(command)
+        self.assertIsNotNone(reason)
+        self.assertIn('ProxyCommand=false', reason)
 
     def test_writing_the_stale_watcher_is_blocked(self):
         self.assertIsNotNone(self.bash(f"cat > {self.work}/w.sh <<'EOF'\n{STALE_WATCHER}EOF"))
@@ -97,7 +188,7 @@ class Guard(unittest.TestCase):
 
     def test_paths_inside_code_and_docs_are_not_followed(self):
         rules = self.work / 'rules.md'
-        rules.write_text('No `ssh -S` with a socket path copied from `/tmp/luffy-session-*`.\n')
+        rules.write_text((FIXTURES / 'socket-rule.md').read_text())
         skill = self.work / 'SKILL.md'
         skill.write_text(f'Read [the rules]({rules}).\n')
         heredoc = f"python3 - <<'PY'\nfrom pathlib import Path\nprint(Path('{skill}').read_text())\nPY"
@@ -117,6 +208,8 @@ class Guard(unittest.TestCase):
                 "python3 /x/luffy-arm/scripts/session.py run remote 'squeue -u me'",
                 "while ! python3 /x/luffy-arm/scripts/session.py run remote 'true'; do sleep 120; done",
                 "python3 /x/luffy-arm/scripts/session.py run remote 'tar cf - runs' > runs.tar",
+                'while ! python3 /x/luffy-arm/scripts/connect.py run remote -- ssh cluster true; do sleep 70; done',
+                'nohup luffy connect run lab -- ssh lab-box nvidia-smi > gpu.log 2>&1 &',
                 f'./awssh.py {HOST} "ls"',
                 f'rsync -e "ssh -S /tmp/luffy-session-a/control -o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes" me@{HOST}:x ./',
                 f'ssh -G me@{HOST} | grep -i hostname',
@@ -134,31 +227,49 @@ class Guard(unittest.TestCase):
     def test_edit_and_codex_shapes(self):
         edit = {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.work / 'x.sh'),
                 'old_string': 'true', 'new_string': f'ssh {HOST} squeue'}}
-        self.assertIsNotNone(guard.check(edit, self.targets))
-        codex = {'tool_name': 'Bash', 'tool_input': {'command': ['bash', '-lc', f'ssh {HOST} id']}}
-        self.assertIsNotNone(guard.check(codex, self.targets))
+        self.assertIsNotNone(guard.pre(edit, self.targets, self.ledger))
+        codex = {'tool_name': 'Bash', 'tool_input': {'command': ['bash', '-lc', 'while :; do ssh cluster id; done']}}
+        self.assertIsNotNone(guard.pre(codex, self.targets, self.ledger))
         patch = {'tool_name': 'apply_patch', 'tool_input': {
             'command': f'*** Begin Patch\n*** Add File: p.sh\n+ssh {HOST} id\n*** End Patch'}}
-        self.assertIsNotNone(guard.check(patch, self.targets))
+        self.assertIsNotNone(guard.pre(patch, self.targets, self.ledger))
+        doc = {'tool_name': 'apply_patch', 'tool_input': {
+            'command': f'*** Begin Patch\n*** Add File: notes.md\n+ssh {HOST} id\n*** End Patch'}}
+        self.assertIsNone(guard.pre(doc, self.targets, self.ledger))
 
-    def test_hook_process_exit_codes(self):
-        env = dict(os.environ, LUFFY_ARM_STATE_DIR=str(self.root))
+    def test_hook_process_blocks_counts_and_shows_events(self):
+        env = dict(os.environ, LUFFY_ARM_STATE_DIR=str(self.root), LUFFY_ARM_NO_NOTIFY='1',
+                   LUFFY_ARM_SSH_CONFIG=str(self.ssh_config))
 
-        def run(command):
-            payload = json.dumps({'tool_name': 'Bash', 'cwd': str(self.work),
-                                  'tool_input': {'command': command}})
-            return subprocess.run([sys.executable, '-B', str(SCRIPT)], input=payload,
+        def run(payload):
+            return subprocess.run([sys.executable, '-B', str(SCRIPT)], input=json.dumps(payload),
                                   capture_output=True, text=True, env=env, timeout=30)
-        blocked = run(f'ssh -o BatchMode=yes me@{HOST} true')
+        bash = {'tool_name': 'Bash', 'cwd': str(self.work), 'session_id': 's1'}
+        blocked = run({**bash, 'tool_input': {'command': 'nohup ssh cluster squeue &'}})
         self.assertEqual(blocked.returncode, 2)
-        self.assertIn('session.py run', blocked.stderr)
-        self.assertEqual(run("python3 session.py run remote 'id'").returncode, 0)
+        self.assertIn('connect.py run', blocked.stderr)
+        self.assertEqual(run({**bash, 'tool_input': {'command': 'ssh cluster squeue'}}).returncode, 0)
+        shown = run({**bash, 'hook_event_name': 'PostToolUseFailure', 'tool_input': {'command': 'ssh cluster squeue'},
+                     'error': 'Exit code 255\nme@cluster: Permission denied (publickey,password).'})
+        self.assertEqual(shown.returncode, 0)
+        output = json.loads(shown.stdout)
+        self.assertIn('remote login failed (1/4)', output['systemMessage'])
+        self.assertIn('Tell the user', output['hookSpecificOutput']['additionalContext'])
+        # A background job's failure appears at the next prompt of every session.
+        self.assertEqual(run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2', 'prompt': 'hi'}).stdout, '')
+        guard.connect.Ledger(self.root).failure('lab', 'Permission denied (publickey).', 'connect.py')
+        prompt = run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2', 'prompt': 'hi'})
+        self.assertIn('lab login failed', json.loads(prompt.stdout)['systemMessage'])
+        self.assertEqual(run({'hook_event_name': 'UserPromptSubmit', 'session_id': 's2'}).stdout, '')
         self.assertEqual(subprocess.run([sys.executable, '-B', str(SCRIPT)], input='not json',
                                         capture_output=True, text=True, env=env).returncode, 0)
 
-    def test_no_password_targets_means_no_blocking(self):
-        (self.root / 'targets/remote.json').unlink()
-        self.assertEqual(guard.guarded_targets(self.root, lookup=lambda h: set()), {})
+    def test_no_targets_means_only_socket_and_ownership_checks(self):
+        for path in (self.root / 'targets').glob('*.json'):
+            path.unlink()
+        targets = guard.registered_targets(self.root, lookup=lambda h: set(), ssh_config=self.ssh_config)
+        self.assertEqual(targets, {})
+        self.assertIsNone(guard.pre({'tool_name': 'Bash', 'tool_input': {'command': f'ssh {HOST} id'}}, targets, self.ledger))
 
 
 if __name__ == '__main__':

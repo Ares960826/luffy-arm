@@ -104,13 +104,13 @@ for t in "${TARGETS[@]}"; do
   for subskill in "${SUBSKILLS[@]}"; do copy_subskill "$t" "$subskill"; done
 done
 
-# --- 3b. login guard hook (default ON; LUFFY_ARM_NO_GUARD=1 skips) ---
-# Agents hold no password for password targets, so any login they start can only fail and
-# can get the user's IP banned. This PreToolUse hook (Claude Code + Codex) blocks agent
-# commands that would log in directly; it only acts on targets registered with --password.
+# --- 3b. login guard hooks (always registered) ---
+# Servers ban sources that keep failing to log in. These hooks (Claude Code + Codex) keep agents
+# inside a small login budget per registered target and show every failure in the conversation.
+# Removing them is a manual, human step (references/user-sessions.md, "Agent conduct").
 GUARD_NOTE=""
 CORE="${TARGETS[0]}/$SKILL_NAME"
-if [[ "${LUFFY_ARM_NO_GUARD:-0}" != 1 && -f "$CORE/scripts/hooks.py" ]]; then
+if [[ -f "$CORE/scripts/hooks.py" ]]; then
   if GUARD_OUT="$(python3 "$CORE/scripts/hooks.py" install 2>&1)"; then
     GUARD_NOTE="$GUARD_OUT"
   else
@@ -158,7 +158,7 @@ cat <<EOF
        cp "$SRC/scripts/params.example.sh" ~/.config/$SKILL_NAME/params.sh
        \${EDITOR:-nano} ~/.config/$SKILL_NAME/params.sh
   2) Tell your agent, e.g.: "use $SKILL_NAME to set up access to my server"
-     Login guard hook: \`luffy-arm guard status|on|off\` (installed by default)
+     Login budget hooks: \`luffy-arm guard status\`, \`luffy-arm connect status\` (always on)
      (or follow the walkthrough in $SKILL_NAME/TUTORIAL.md)
 ${CMD_NOTE:+
 Optional human shortcut:
