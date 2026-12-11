@@ -1,0 +1,1 @@
+ssh -S /tmp/luffy-session-abcd/control -o ControlMaster=no "$H" squeue
