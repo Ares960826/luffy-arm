@@ -3,6 +3,20 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.12.1] — 2026-12-11
+
+### Fixed
+- The check that keeps agents from turning the login budget off or clearing the count
+  now parses the command and looks only at what runs: the command itself (also inside
+  `$(...)`, backticks, `bash -c` and `eval`, after `sudo`, `env` or `timeout`) and the
+  paths it writes (`rm`, `mv`, `sed -i`, `>` and the like). Naming those commands or
+  paths as text no longer blocks: a `grep` for `hooks.py remove`, an `echo`, a `printf`
+  format holding `>`, or a later command on the same line that lists the installed
+  scripts. Text the shell cannot parse is still checked the old way.
+- The hook no longer crashes on a command that runs a binary such as `/usr/bin/diff`
+  (it read the binary as a script and failed on a NUL byte); such commands were let
+  through unchecked before.
+
 ## [1.12.0] — 2026-12-11
 
 ### Added

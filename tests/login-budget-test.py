@@ -177,9 +177,35 @@ class Guard(unittest.TestCase):
         # Writing a document that names the human's commands is not running them.
         doc = "cat > notes.md <<'EOF'\nAfter fixing it, run `luffy connect reset remote`.\nEOF"
         self.assertIsNone(self.bash(doc))
-        self.assertIsNone(self.bash(f"python3 - <<'PY'\nprint('python3 hooks.py remove')\nPY"))
+        self.assertIsNone(self.bash("python3 - <<'PY'\nprint('python3 hooks.py remove')\nPY"))
         self.assertIsNotNone(self.bash("cat > notes.md <<'EOF'\nx\nEOF\nluffy connect reset remote"))
         self.assertIsNotNone(self.bash('cat > n.md <<EOF\n$(python3 hooks.py remove)\nEOF'))
+
+    def test_owner_commands_are_matched_where_they_run_not_where_they_are_named(self):
+        scripts = budget.SCRIPTS
+        for command in ('bash -c "luffy connect reset remote"', 'echo "$(luffy connect budget off)"',
+                        'x=`python3 hooks.py off`', 'sudo rm ~/.config/luffy-arm/attempts/a.json',
+                        'timeout 5 luffy connect reset remote', 'eval luffy connect budget off',
+                        "sed -i '' s/a/b/ " + f'{scripts}/connect.py', 'perl -pi -e 1 ' + f'{scripts}/connect.py',
+                        'date | tee ~/.config/luffy-arm/login-budget.off',
+                        'date >> ~/.config/luffy-arm/attempts/x.json',
+                        'cd /tmp && /usr/bin/python3 -B ~/s/hooks.py remove', 'echo "unbalanced'
+                        ' ; luffy connect reset remote'):
+            with self.subTest(command):
+                self.assertIn('belong to the user', self.bash(command))
+        for command in ('grep -n "hooks.py remove" docs/*.md', "grep -rn -e 'connect reset' .",
+                        f"printf '%s => ' x; H={scripts}/login-budget.py; echo $H",
+                        f'cat x > out.txt; ls {scripts}/', f'sed s/a/b/ {scripts}/connect.py',
+                        f'cat {scripts}/connect.py', 'echo luffy connect budget off',
+                        'git log --grep "connect.py reset"', 'luffy connect budget on',
+                        'ls ~/.config/luffy-arm/attempts', f'diff -rq scripts {scripts} 2>&1 | head'):
+            with self.subTest(command):
+                self.assertIsNone(self.bash(command))
+
+    def test_running_a_binary_is_not_read_as_a_script(self):
+        for command in ('/usr/bin/diff a b', '/usr/bin/true x', 'bash /usr/bin/true'):
+            with self.subTest(command):   # /usr/bin/diff crashed the hook (embedded null byte)
+                self.assertIsNone(self.bash(command))
 
     def test_socket_reuse_without_proxycommand_false_is_blocked(self):
         command = (FIXTURES / 'socket-fallback.txt').read_text().strip()

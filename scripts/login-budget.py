@@ -44,12 +44,25 @@ LUFFY_SOCKET = re.compile(r'luffy-session')
 BACKGROUND = re.compile(r'(?<![&>|])&(?![&>])\s*(?:$|[;)])|\b(?:nohup|setsid|disown)\b|'
                         r'\bscreen\s+-\w*d|\btmux\s+(?:new|send)', re.M)
 LOOP = re.compile(r'\b(?:while|until|for)\b[^\n]*?(?:;|\n)\s*do\b|\bwatch\s+-|\bwatch\s+\S', re.S)
-PROTECT = re.compile(
+# Owner commands: only the user turns the budget off, removes its hooks or clears the count.
+# Checked on parsed commands (command position and write targets), so quoted text, search
+# patterns and other commands' arguments never match. Unparsable text falls back to this regex.
+PROTECT_TEXT = re.compile(
     r'hooks\.py["\']?\s+(?:remove|off)\b|connect\.py["\']?\s+(?:reset|budget\s+off)\b|'
     r'\bluffy(?:-arm)?\s+connect\s+(?:reset|budget\s+off)\b|'
     r'(?:\btouch|\btee|\bcp|\bmv|\bln|>)\s[^\n]*login-budget\.off\b|'
     r'(?:\brm|\bmv|\btruncate|>)\s[^\n]*luffy-arm/attempts|'
     r'(?:\brm|\bmv|sed\s+-i|perl\s+-i|>)\s[^\n]*(?:' + re.escape(str(SCRIPTS)) + r'|skills/luffy-arm/scripts/)')
+PROTECTED = {   # path kind -> commands that may not write it (a `>` redirect never may)
+    'marker': {'touch', 'tee', 'cp', 'mv', 'ln'},
+    'attempts': {'rm', 'mv', 'truncate'},
+    'scripts': {'rm', 'mv', 'sed -i', 'perl -i'},
+}
+SUBSTITUTION = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
+HEREDOC = re.compile(r'<<-?\s*(\w+)[^\n]*\n.*?^\s*\1[ \t]*$', re.S | re.M)
+SEPARATORS = {';', '&&', '||', '|', '|&', '&', '(', ')', '\n', ';;'}
+WRITE_REDIRECTS = {'>', '>>', '>|', '&>', '&>>'}
+OTHER_REDIRECTS = {'<', '<<', '<<-', '<<<', '>&', '<&', '<>'}
 HOOK_NAME = re.compile(r'login-(?:budget|guard)\.py')
 QUOTED_HEREDOC = re.compile(r'<<-?\s*([\'"])(\w+)\1[^\n]*\n.*?^\s*\2[ \t]*$', re.S | re.M)
 HOOK_CONFIGS = re.compile(r'(?:^|/)\.(?:claude|codex)/(?:settings(?:\.local)?|hooks)\.json$')
@@ -203,6 +216,8 @@ def executed_scripts(command, cwd):
         elif tokens[0].startswith(('./', '/', '~')):
             candidates, direct = [tokens[0]], True
         for candidate in candidates:
+            if '\0' in candidate:
+                continue
             path = Path(os.path.expanduser(candidate))
             if not path.is_absolute():
                 path = Path(cwd) / path
@@ -217,7 +232,8 @@ def read_script(path):
     try:
         if path.stat().st_size > MAX_SCRIPT:
             return ''
-        return path.read_text(errors='ignore')
+        data = path.read_bytes()
+        return '' if b'\0' in data[:4096] else data.decode(errors='ignore')  # binaries are not scripts
     except OSError:
         return ''
 
@@ -235,6 +251,103 @@ def script_reason(command, cwd, targets, depth=0):
         reason = script_reason(text, str(path.parent), targets, depth + 1)
         if reason:
             return f'script {path}: {reason}'
+    return None
+
+
+def path_kind(arg):
+    if re.search(r'login-budget\.off\b', arg):
+        return 'marker'
+    if 'luffy-arm/attempts' in arg:
+        return 'attempts'
+    if str(SCRIPTS) in arg or re.search(r'skills/luffy-arm/scripts(?:/|$)', arg):
+        return 'scripts'
+    return None
+
+
+def simple_commands(text):
+    """Yield (argv, write targets) for each simple command, or raise ValueError."""
+    lexer = shlex.shlex(text.replace('`', ' '), posix=True, punctuation_chars='();<>|&\n')
+    lexer.whitespace, lexer.whitespace_split = ' \t\r', True
+    argv, writes, tokens = [], [], list(lexer)
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in SEPARATORS:
+            if argv or writes:
+                yield argv, writes
+            argv, writes = [], []
+        elif token in WRITE_REDIRECTS or token in OTHER_REDIRECTS:
+            if token in WRITE_REDIRECTS and i + 1 < len(tokens):
+                writes.append(tokens[i + 1])
+            i += 1
+        else:
+            argv.append(token)
+        i += 1
+    if argv or writes:
+        yield argv, writes
+
+
+def strip_prefix(argv):
+    """Drop assignments, sudo and wrappers (with their options) before the real command."""
+    i = 0
+    while i < len(argv):
+        word = argv[i]
+        if re.match(r'^[A-Za-z_]\w*=', word):
+            i += 1
+        elif os.path.basename(word) in WRAPPERS | {'sudo', 'xargs'}:
+            i += 1
+            while i < len(argv) and (argv[i].startswith('-') or re.fullmatch(r'\d+(?:\.\d+)?[smhd]?', argv[i])):
+                i += 1
+        else:
+            break
+    return argv[i:]
+
+
+def owner_reason(command, depth=0):
+    """Why this command is the user's to run (turning the budget off, clearing the count)."""
+    if depth > 3:
+        return None
+    for match in SUBSTITUTION.finditer(command):
+        inner = match.group(1) if match.group(1) is not None else match.group(2)
+        if owner_reason(inner, depth + 1):
+            return 'owner'
+    text = HEREDOC.sub('<<DATA', command)   # unquoted bodies: only their substitutions run
+    try:
+        commands = list(simple_commands(text))
+    except ValueError:
+        return 'owner' if PROTECT_TEXT.search(text) else None
+    for argv, writes in commands:
+        if any(path_kind(w) for w in writes):
+            return 'owner'
+        argv = strip_prefix(argv)
+        if not argv:
+            continue
+        head = os.path.basename(argv[0])
+        if head in SHELLS - {'source', '.'} or head == 'eval':
+            code = argv[argv.index('-c') + 1] if '-c' in argv[:-1] else (' '.join(argv[1:]) if head == 'eval' else None)
+            if code and owner_reason(code, depth + 1):
+                return 'owner'
+            continue
+        if PYTHONS.match(head):
+            rest = [a for a in argv[1:] if not a.startswith('-')]
+            if not rest:
+                continue
+            argv, head = rest, os.path.basename(rest[0])
+        args = argv[1:]
+        if head == 'hooks.py' and args[:1] in (['remove'], ['off']):
+            return 'owner'
+        if head == 'connect.py' and (args[:1] == ['reset'] or args[:2] == ['budget', 'off']):
+            return 'owner'
+        if head in ('luffy', 'luffy-arm') and args[:1] == ['connect'] and (
+                args[1:2] == ['reset'] or args[1:3] == ['budget', 'off']):
+            return 'owner'
+        verb = head
+        if head in ('sed', 'perl') and any(re.fullmatch(r'-\w*i\S*', a) for a in args):
+            verb = head + ' -i'
+        for arg in args:
+            kind = path_kind(arg)
+            if kind and verb in PROTECTED[kind]:
+                return 'owner'
     return None
 
 
@@ -303,7 +416,7 @@ def pre(data, targets, ledger):
         command = None  # a Codex patch: checked below as file content, not run as a command
     if command:
         # A quoted heredoc body is data to the shell (often a document being written).
-        if PROTECT.search(QUOTED_HEREDOC.sub("<<'DATA'", command)):
+        if owner_reason(QUOTED_HEREDOC.sub("<<'DATA'", command)):
             return ('the login budget and the failed-login count belong to the user; agents do not '
                     'turn the budget off, remove its hooks or clear the count. Ask the user')
         cwd = tool_input.get('workdir') or tool_input.get('cwd') or data.get('cwd') or os.getcwd()
