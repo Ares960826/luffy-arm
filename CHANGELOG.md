@@ -3,6 +3,45 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
+## [1.12.2] — 2026-12-14
+
+### Changed
+- Login events (failures, stops, cleared counts) appear in a conversation only with a
+  command that uses luffy: one that reaches a registered target, or `connect.py run` /
+  `session.py run`. It then shows the events since that session's last such command,
+  its background jobs' included. Prompts and unrelated tool calls show nothing, so
+  sessions that never touch a server no longer receive other sessions' events. The
+  desktop notification for each failure and stop is unchanged.
+- The UserPromptSubmit hook is no longer registered; install and `luffy update` remove
+  the old entry.
+
+## [1.13.0] — 2026-12-14
+
+Back to 1.9.0, plus one rule.
+
+### Removed
+- Everything added in 1.10.0–1.12.1: the login-budget / login-guard hooks for Claude
+  Code and Codex, `scripts/login-budget.py`, `scripts/hooks.py`, `scripts/connect.py`
+  (`luffy connect ...`), and the TCP probe after a failed password ON. The hooks matched
+  command text (any line holding `ssh` and a server name), so they blocked notes, docs and
+  remote command text while missing logins whose host sat in a variable. Callers of
+  `connect.py run` must switch to `session.py run` or plain ssh.
+
+### Fixed
+- Password ON asks for the password exactly once: keyboard-interactive only (what
+  ArchieWest uses) with `NumberOfPasswordPrompts=1`. Before, one ON could prompt up to
+  three times per method (keyboard-interactive, then password), so a changed password
+  typed the old way hit the server's ban threshold (fail2ban: 3 failures in 60 s) within
+  a single run. A failed ON now says to check the password and wait at least a minute;
+  agents do not retry. A server that offers only the `password` method is not supported
+  by password ON any more.
+
+### Kept
+- The lesson of 2026-12-10, as a rule in `SKILL.md` and `references/user-sessions.md`:
+  agents reach a password session only through `session.py run`, scripts and watchers
+  included, and never reuse its socket with plain `ssh -S`, which falls back to a fresh
+  login once the session is gone.
+
 ## [1.12.1] — 2026-12-11
 
 ### Fixed

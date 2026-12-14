@@ -1,7 +1,7 @@
 ---
 name: luffy-arm
 metadata:
-  version: "1.12.1"
+  version: "1.13.0"
 description: Use when a local AI agent needs to reach into a remote Linux server over SSH — to explore data, run commands, inspect logs, diagnose something on the server, or pull data down to the local machine — or to set up that SSH access for the first time. Triggers include "luffy-arm", "connect to my server", "ssh into the remote box", "explore/poke around the server", "run this on the server", "download/fetch data from the server", "set up remote access", "reverse remote-ssh", 远程服务器, 远程开发. Not for purely local work, and not for moving the agent or its config onto the server.
 ---
 
@@ -20,13 +20,11 @@ registered password sessions use the existing account and its actual permissions
   `python3 scripts/power.py status TARGET` / `off TARGET` for either login mode.
 - A target uses a user-opened password/interactive session → read
   [user-sessions.md](references/user-sessions.md). Select its explicit target ID and call
-  `python3 scripts/session.py status TARGET` / `run TARGET 'command'`. The human alone
+  `python3 scripts/session.py status TARGET` / `run TARGET 'command'`. Scripts and
+  watchers too; never plain `ssh -S` on its socket (it falls back to a fresh login). The human alone
   runs `luffy fullpower on TARGET --password` in their terminal. This path uses the
   existing account's permissions, not cc isolation. Do not run the cc installer or
   the default key gate (`scripts/fullpower.sh`) for it.
-  Every agent action on a password target, including background watchers and scripts,
-  rides the live session through `session.py run`; when it reports OFF or NOT VERIFIED
-  the agent tells the user, who alone reopens it.
   New password connections run in the background after human authentication.
   Repeated ON reuses them. For explicit all-target shutdown/status, call
   `python3 scripts/lifecycle.py all off` / `all status` on the host. OFF targets
@@ -51,7 +49,7 @@ execution** for the first SSH/status command. Do **not** run a known-blocked san
 
 **Violating the letter of these is violating the spirit.** They hold in **safe mode** (the
 default). **Full-power mode** is a separate opt-in (see below) that deliberately lifts INV-2
-and the data-read-only net — but INV-1, INV-3 and INV-4 still hold even there.
+and the data-read-only net — but INV-1 and INV-3 still hold even there.
 
 - **INV-1 — brain stays local.** Never install the agent on the server or copy your agent's
   config dir (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode` — it holds
@@ -62,13 +60,6 @@ and the data-read-only net — but INV-1, INV-3 and INV-4 still hold even there.
 - **INV-3 — never touch a password.** Login uses keys or a user-opened password session. `sudo` and every server-root action
   use a password the **user** types. Never embed or ask for a password or key passphrase;
   never add NOPASSWD sudoers to dodge the gate.
-- **INV-4 — a small login budget, in plain sight.** Per target: two immediate login
-  attempts, then one per 65 s, STOPPED after four failures; only failures at the server
-  count. Scripts, loops and background jobs connect through
-  `scripts/connect.py run TARGET -- <ssh/scp/rsync command>` or `session.py run`; on a
-  failure or STOPPED message tell the user what failed. The hooks enforce this and belong
-  to the user. Read [Agent conduct](references/user-sessions.md#agent-conduct) before
-  writing any script or loop that reaches a server.
 - **Server-root is the user's job.** Account creation, `setfacl`, installing keys = **you
   generate the commands, the user runs them** with their own sudo. The agent does not run
   privileged server setup, even if it technically could.
@@ -80,9 +71,8 @@ and the data-read-only net — but INV-1, INV-3 and INV-4 still hold even there.
 | "I have ssh+sudo, I'll just run adduser/setfacl myself" | Server-root is the user's (INV-3). Print the commands; they run them. |
 | "Copy my agent's config dir (`~/.claude`/`~/.codex`/…) up so it behaves the same on the server" | Leaks credentials, breaks INV-1. Use ControlMaster instead. |
 | "Embed the password/passphrase so it runs unattended" | Never (INV-3). Passphrase-less dedicated key + the user's interactive sudo. |
-| "The login failed; loop until it works" | Two quick tries, then 65 s apart, STOPPED after four (INV-4). Tell the user. |
 
-**Red flags — STOP:** remote-path `sed -i`/`vim`/`tee`/`>` · sudo'ing server setup · scp'ing your agent config dir · a secret in a command · a login loop outside `connect.py`.
+**Red flags — STOP:** remote-path `sed -i`/`vim`/`tee`/`>` · sudo'ing server setup · scp'ing your agent config dir · a secret in a command.
 
 ## USE mode (channel exists)
 

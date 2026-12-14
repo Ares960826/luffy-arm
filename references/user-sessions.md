@@ -79,56 +79,12 @@ without another authentication attempt. Agent actions require normal task author
 opening the connection is not blanket permission to write, delete or submit jobs.
 Host execution is still needed when the agent's sandbox blocks the control socket.
 
-### Agent conduct
-
-This section applies to every registered target, key or password. Servers defend
-against brute force by banning a source that keeps failing to log in (fail2ban: often
-3-5 failures within 1-10 minutes), and some lock the account. A ban hits the human and
-every agent sharing that IP, and can cut a live session. Agents never brute-force, so
-they keep a **login budget** per target, far inside those thresholds:
-
-- **Budget.** Attempts 1 and 2 may follow each other at once (a mistyped credential
-  gets one retry). After two failures something is wrong with authentication: attempts
-  3 and 4 each wait at least 65 s after the previous failure. After the 4th failure the
-  target is **STOPPED** and every attempt is refused locally until the user acts. Any
-  60 s window holds at most 2 failures, 10 minutes at most 4.
-- **What counts.** Only attempts that reach the server and fail there: authentication
-  refused, host key rejected, connection closed during the handshake. A network failure,
-  a refused connection, a dead session or full power OFF fails before any login and costs
-  nothing; waiting through those is fine. A successful login clears the count, and so
-  does the user reopening the target (`luffy fullpower on`) or running
-  `luffy connect reset TARGET` after fixing the cause.
-- **Visible.** Every counted failure and every stop is shown in the conversation (user
-  and agent, at the next tool call or prompt) and as a desktop notification. On a
-  failure or STOPPED message the agent tells the user what failed.
-- **One-off commands** may log in directly (`ssh ALIAS 'cmd'`); the hook checks the
-  budget before and counts the outcome after.
-- **Scripts, loops and background jobs** go through an entry that keeps the count per
-  attempt: `connect.py run TARGET -- <ssh/scp/rsync command>` (exit 75: refused locally,
-  nothing sent, retry later; exit 77: STOPPED, end the loop and tell the user), or
-  `session.py run TARGET '...'` for a live password session, which never logs in.
-  A tool that needs its own ssh options on a password session reuses it with
-  `-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`; plain `ssh -S` with a
-  copied `/tmp/luffy-session-*` path silently falls back to a fresh login once the socket
-  is gone, so the hook blocks it.
-- **Full power OFF is local.** A command for a key target's admin alias while its key is
-  not loaded is refused before it connects; a watcher may keep waiting for the user to
-  turn full power on.
-- **The user owns the hooks.** Agents keep the hooks on and leave the count to the user:
-  turning the budget off, clearing the count and editing the hooks out of agent configs
-  are the user's commands, and the hook blocks them when an agent runs them.
-
-`scripts/login-budget.py` enforces this as Claude Code and Codex hooks (PreToolUse,
-PostToolUse, Claude's PostToolUseFailure, UserPromptSubmit). It knows each registered
-target by host, resolved addresses, params aliases and `~/.ssh/config` Host entries that
-point to it. The hooks are on by default: `install.sh` registers them, and
-`luffy connect status` shows each target's count and whether the hooks are registered.
-Codex asks once to trust a new or changed hook. The switch is the human's:
-`luffy connect budget off` removes the hooks and keeps the budget off across reinstalls
-and updates until `luffy connect budget on`. Turning it off is not recommended: an agent
-loop that keeps failing to log in then goes unseen until the server bans the address.
-It is a safety net, not a boundary: a host name assembled at run time from variables can slip
-through, and so can a command another program runs on the agent's behalf.
+Every agent command on the session, scripts and background watchers included, goes
+through `session.py run`. Never reuse the session's socket with plain `ssh -S`: once the
+session closes (Mac sleep, OFF, expiry), such a call silently becomes a fresh login with no
+password, and a loop of them gets the user's address banned by the server's fail2ban
+(2026-12-10). A tool that needs its own ssh options adds
+`-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`, so it fails instead.
 
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions
 and credentials are not modified. Closure may interrupt foreground commands/transfers

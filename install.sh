@@ -104,22 +104,6 @@ for t in "${TARGETS[@]}"; do
   for subskill in "${SUBSKILLS[@]}"; do copy_subskill "$t" "$subskill"; done
 done
 
-# --- 3b. login-budget hooks (registered unless the user turned them off) ---
-# Servers ban sources that keep failing to log in. These hooks (Claude Code + Codex) keep agents
-# inside a small login budget per registered target and show every failure in the conversation.
-# Only the user turns the budget off (`luffy-arm connect budget off`, not recommended); that choice is kept
-# across reinstalls and updates (references/user-sessions.md, "Agent conduct").
-GUARD_NOTE=""
-CORE="${TARGETS[0]}/$SKILL_NAME"
-if [[ -f "$CORE/scripts/hooks.py" ]]; then
-  if GUARD_OUT="$(python3 "$CORE/scripts/hooks.py" install 2>&1)"; then
-    GUARD_NOTE="$GUARD_OUT"
-  else
-    GUARD_NOTE="⚠ login-budget hooks NOT registered: $GUARD_OUT"
-  fi
-  echo "Login-budget hooks:"; printf '%s\n' "$GUARD_NOTE" | sed 's/^/  /'
-fi
-
 # --- 4. optional: put the `luffy-arm` command on your PATH (human convenience only) ---
 # The AGENT never needs this — it calls scripts/*.sh directly. This is purely so a human can
 # type `luffy-arm fullpower on` instead of the full script path. It's a symlink to the installed
@@ -159,7 +143,6 @@ cat <<EOF
        cp "$SRC/scripts/params.example.sh" ~/.config/$SKILL_NAME/params.sh
        \${EDITOR:-nano} ~/.config/$SKILL_NAME/params.sh
   2) Tell your agent, e.g.: "use $SKILL_NAME to set up access to my server"
-     Login budget: \`luffy-arm connect status\` (on by default)
      (or follow the walkthrough in $SKILL_NAME/TUTORIAL.md)
 ${CMD_NOTE:+
 Optional human shortcut:

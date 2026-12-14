@@ -114,59 +114,6 @@ class Session:
             '-o', 'GSSAPIAuthentication=no', '-o', 'HostbasedAuthentication=no',
             self.profile['host']]
 
-    def reachability(self, timeout=5):
-        """One TCP connect per resolved address, no SSH, no credentials.
-        Returns None if the name does not resolve, else [(address, 'open'|'refused'|reason)]."""
-        host, port = self.profile['host'], self.profile['port']
-        try:
-            infos = socketlib.getaddrinfo(host, port, type=socketlib.SOCK_STREAM)
-        except socketlib.gaierror:
-            return None
-        results, seen = [], set()
-        for family, kind, proto, _, address in infos:
-            if address[0] in seen:
-                continue
-            seen.add(address[0])
-            try:
-                with socketlib.socket(family, kind, proto) as connection:
-                    connection.settimeout(timeout)
-                    connection.connect(address)
-                state = 'open'
-            except ConnectionRefusedError:
-                state = 'refused'
-            except (socketlib.timeout, TimeoutError):
-                state = 'timed out'
-            except OSError as error:
-                state = error.strerror or type(error).__name__
-            results.append((address[0], state))
-        return results
-
-    def login_failure(self, rc):
-        generic = f'SSH login failed or was cancelled (exit {rc})'
-        if rc != 255:
-            return generic
-        # 255 covers both "could not connect" and "authentication failed"; tell them apart.
-        where = f'{self.profile["host"]}:{self.profile["port"]}'
-        results = self.reachability()
-        if results is None:
-            return (f'{generic}.\n   Diagnosis: {self.profile["host"]} does not resolve (DNS). '
-                    'Check the network/VPN; luffy did not reach the server.')
-        if not results:
-            return f'{generic}.\n   Diagnosis: {self.profile["host"]} resolved to no address.'
-        detail = ', '.join(f'{address} {state}' for address, state in results)
-        if any(state == 'open' for _, state in results):
-            return (f'{generic}.\n   Diagnosis: {where} accepts connections now ({detail}). '
-                    'The failure was authentication, host key or cancellation: see the SSH '
-                    'messages above. If SSH said "Connection refused", the server side is '
-                    'intermittent; wait a few minutes and retry once.')
-        return (f'{generic}.\n   Diagnosis: no address of {where} accepts a TCP connection '
-                f'({detail}). This is the server or network side, not luffy: a plain `ssh` '
-                'fails the same way at this moment, and SSH already tried every address.\n'
-                '   Servers often ban an IP for a few minutes after repeated failed or '
-                'cancelled logins (e.g. fail2ban); each new attempt can renew the ban. Stop all '
-                'attempts, wait several minutes, then retry once with the correct password. If '
-                'it persists, check the server\'s announcements or contact its administrators.')
-
     def verify(self, socket):
         check_socket(socket)
         result = subprocess.run(self.reuse(socket) + ['id -un'],
@@ -263,8 +210,12 @@ class Session:
             command = self.base(socket) + [
                 '-f', '-M', '-N', '-o', 'ControlPersist=no', '-o', 'BatchMode=no',
                 '-o', 'PubkeyAuthentication=no', '-o', 'IdentityAgent=none',
-                '-o', 'PreferredAuthentications=keyboard-interactive,password',
-                '-o', 'KbdInteractiveAuthentication=yes', '-o', 'PasswordAuthentication=yes',
+                # Exactly one password prompt per ON: one method, one prompt. Servers ban an
+                # address after a few failed logins, and a second method would re-check the
+                # same password.
+                '-o', 'PreferredAuthentications=keyboard-interactive',
+                '-o', 'KbdInteractiveAuthentication=yes', '-o', 'PasswordAuthentication=no',
+                '-o', 'NumberOfPasswordPrompts=1',
                 '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
                 self.profile['host']]
             print(f'Target: {self.target} | {self.profile["user"]}@{self.profile["host"]}\n'
@@ -278,7 +229,10 @@ class Session:
                 child = subprocess.Popen(command, env=environment)
                 rc = child.wait()
                 if rc:
-                    raise SessionError(self.login_failure(rc))
+                    raise SessionError(
+                        f'SSH login failed or was cancelled (exit {rc}). If the password was rejected, '
+                        'check it first (has it changed?) and wait at least a minute before trying '
+                        'again: servers ban an address after a few failed logins. Agents do not retry.')
                 self.verify(socket)
                 self.save(socket, owned=True, background=True, seconds=seconds)
                 if seconds is not None:
@@ -490,11 +444,7 @@ def main():
         with lifecycle_lock(state_root(), 'lifecycle.lock', shared=True):
             session = Session(args.target)
             if args.operation == 'on':
-                result = session.on(args.password, args.duration)
-                if result == 0:
-                    import connect
-                    connect.Ledger(state_root()).success(args.target, 'user ON')
-                return result
+                return session.on(args.password, args.duration)
             if args.operation == 'run':
                 # Long remote commands must not prevent OFF.
                 pass
