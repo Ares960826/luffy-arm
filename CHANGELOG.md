@@ -3,17 +3,14 @@
 All notable changes to luffy-arm. Format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [SemVer](https://semver.org/). Versions before 1.2.0 are tagged retroactively.
 
-## [1.12.2] — 2026-12-14
+## [1.14.0] — 2026-12-21
 
-### Changed
-- Login events (failures, stops, cleared counts) appear in a conversation only with a
-  command that uses luffy: one that reaches a registered target, or `connect.py run` /
-  `session.py run`. It then shows the events since that session's last such command,
-  its background jobs' included. Prompts and unrelated tool calls show nothing, so
-  sessions that never touch a server no longer receive other sessions' events. The
-  desktop notification for each failure and stop is unchanged.
-- The UserPromptSubmit hook is no longer registered; install and `luffy update` remove
-  the old entry.
+### Added
+- `session.py rsh TARGET` prints the ssh command that reuses a password session, for
+  `rsync -e "$RSH"` and sync scripts that take a transport. Projects had been building these
+  options by hand and leaving out `ProxyCommand=false`, so a transfer after the session closed
+  would have become a fresh login. With the session closed, `rsh` prints `false`: the transfer
+  fails instead. Example in `references/user-sessions.md`.
 
 ## [1.13.0] — 2026-12-14
 
@@ -41,6 +38,18 @@ Back to 1.9.0, plus one rule.
   agents reach a password session only through `session.py run`, scripts and watchers
   included, and never reuse its socket with plain `ssh -S`, which falls back to a fresh
   login once the session is gone.
+
+## [1.12.2] — 2026-12-14
+
+### Changed
+- Login events (failures, stops, cleared counts) appear in a conversation only with a
+  command that uses luffy: one that reaches a registered target, or `connect.py run` /
+  `session.py run`. It then shows the events since that session's last such command,
+  its background jobs' included. Prompts and unrelated tool calls show nothing, so
+  sessions that never touch a server no longer receive other sessions' events. The
+  desktop notification for each failure and stop is unchanged.
+- The UserPromptSubmit hook is no longer registered; install and `luffy update` remove
+  the old entry.
 
 ## [1.12.1] — 2026-12-11
 

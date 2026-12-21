@@ -83,8 +83,19 @@ Every agent command on the session, scripts and background watchers included, go
 through `session.py run`. Never reuse the session's socket with plain `ssh -S`: once the
 session closes (Mac sleep, OFF, expiry), such a call silently becomes a fresh login with no
 password, and a loop of them gets the user's address banned by the server's fail2ban
-(2026-12-10). A tool that needs its own ssh options adds
-`-o ControlMaster=no -o ProxyCommand=false -o BatchMode=yes`, so it fails instead.
+(2026-12-10).
+
+File transfers: `session.py rsh` prints the ssh command that reuses the session, for
+`rsync -e` or any script that takes one:
+
+```bash
+RSH=$(python3 /path/to/luffy-arm/scripts/session.py rsh my-server) || exit
+rsync -a -e "$RSH" HOST:remote/dir/ ./dir/     # download; swap the two paths to upload
+```
+
+`HOST` is the server's hostname from `luffy tlist`. Get `RSH` again before each transfer;
+do not store it. With the session closed it prints `false`, and a transfer cut off midway
+also fails: neither becomes a fresh login. Do not build these ssh options by hand.
 
 Close the selected session with `luffy fullpower off my-server`. Other targets' sessions
 and credentials are not modified. Closure may interrupt foreground commands/transfers

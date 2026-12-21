@@ -85,6 +85,27 @@ class Sessions(unittest.TestCase):
                 self.first.run('pwd')
             runner.assert_not_called()
 
+    def test_rsh_prints_reuse_only_transport(self):
+        path = self.make_socket(self.first)
+        out = io.StringIO()
+        with patch.object(mod.subprocess, 'run', side_effect=self.success), patch('sys.stdout', out):
+            self.assertEqual(self.first.rsh(), 0)
+        words = out.getvalue().split()
+        self.assertEqual(words[words.index('-S') + 1], str(path))
+        for option in ('ControlMaster=no', 'ProxyCommand=false', 'BatchMode=yes'):
+            self.assertIn(option, words)
+        self.assertNotIn('one.invalid', words)
+
+    def test_rsh_prints_failing_command_without_session(self):
+        for prepare in (lambda: None, lambda: self.make_socket(self.first)):
+            prepare()
+            out = io.StringIO()
+            with patch.object(mod.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 15)), \
+                    patch('sys.stdout', out):
+                with self.assertRaises((FileNotFoundError, subprocess.TimeoutExpired)):
+                    self.first.rsh()
+            self.assertEqual(out.getvalue(), 'false\n')
+
     def test_on_requires_terminal(self):
         with patch.object(mod.sys.stdin, 'isatty', return_value=False), patch.object(mod.subprocess, 'Popen') as runner:
             with self.assertRaises(mod.SessionError):

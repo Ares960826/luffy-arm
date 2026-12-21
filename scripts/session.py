@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import socket as socketlib
 import stat
 import subprocess
@@ -363,6 +364,21 @@ class Session:
         self.verify(socket)
         return subprocess.call(self.reuse(socket) + [command])
 
+    def rsh(self):
+        # Transport for rsync -e and sync scripts. On any failure print a command that
+        # fails: an empty value would make those tools fall back to a fresh ssh login.
+        try:
+            data = self.read()
+            if self.expired(data):
+                raise SessionError('Session expired; run ON again in your terminal')
+            socket = Path(data['socket'])
+            self.verify(socket)
+        except BaseException:
+            print('false')
+            raise
+        print(shlex.join(self.reuse(socket)[:-1]))
+        return 0
+
     def off(self, expected_generation=None):
         with self.lock():
             try:
@@ -428,7 +444,7 @@ def main():
         return expiry_worker(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
-    for name in ('on', 'off', 'status', 'run', 'attach'):
+    for name in ('on', 'off', 'status', 'run', 'rsh', 'attach'):
         sub = commands.add_parser(name)
         sub.add_argument('target')
         if name == 'on':
